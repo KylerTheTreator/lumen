@@ -1,0 +1,123 @@
+// Lumen chapter 4: Stained Light. Check with: node tools/check.js 4
+(function (root) {
+  'use strict';
+  var chapter = { name: 'Stained Light', blurb: 'White light can become any colour, but only once.', levels: [
+    { name: 'Before the Dye', hint: 'White light is easy to stain and impossible to wash.', idea: 'The white crystal has to be visited before the beam goes through the red pane, so the beam must meet the crystal first and the pane last.', width: 5, height: 4, par: 3, pieces: [
+      { type: 'source', x: 0, y: 2, dir: 'E', color: 'white' },
+      { type: 'crystal', x: 2, y: 3, color: 'white', id: 'a' },
+      { type: 'crystal', x: 4, y: 3, color: 'red', id: 'b' },
+      { type: 'filter', x: 3, y: 2, color: 'red' },
+      { type: 'mirror', x: 1, y: 0, orient: '/', locked: false },
+      { type: 'mirror', x: 3, y: 0, orient: '\\', locked: false },
+      { type: 'mirror', x: 1, y: 2, orient: '/', locked: false },
+      { type: 'mirror', x: 4, y: 2, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 3, orient: '/', locked: false },
+      { type: 'mirror', x: 3, y: 3, orient: '/', locked: false }
+    ] },
+    { name: 'Give Way', hint: 'Blue light has no business with a green pane.', idea: 'The green pane is a wall for the blue lamp and a door for the white one, so the white beam must give up the road it is on, even though that road can light the green crystal at once.', width: 7, height: 5, par: 4, pieces: [
+      { type: 'source', x: 0, y: 2, dir: 'E', color: 'white' },
+      { type: 'source', x: 6, y: 2, dir: 'W', color: 'blue' },
+      { type: 'crystal', x: 3, y: 0, color: 'blue', id: 'a' },
+      { type: 'crystal', x: 2, y: 1, color: 'blue', id: 'b' },
+      { type: 'crystal', x: 5, y: 2, color: 'green', id: 'c' },
+      { type: 'filter', x: 3, y: 3, color: 'green' },
+      { type: 'mirror', x: 1, y: 1, orient: '\\', locked: false },
+      { type: 'mirror', x: 3, y: 1, orient: '\\', locked: false },
+      { type: 'mirror', x: 5, y: 1, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 2, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 4, orient: '\\', locked: false },
+      { type: 'mirror', x: 3, y: 4, orient: '/', locked: false }
+    ] },
+    { name: 'One Green Pane', hint: 'Only one pane, and two crystals that want it.', idea: 'Both white beams must cross in the same filter, one along and one down, so neither may keep it for itself.', width: 6, height: 6, par: 5, pieces: [
+      { type: 'source', x: 0, y: 1, dir: 'E', color: 'white' },
+      { type: 'source', x: 4, y: 5, dir: 'N', color: 'white' },
+      { type: 'crystal', x: 4, y: 0, color: 'green', id: 'a' },
+      { type: 'crystal', x: 0, y: 3, color: 'green', id: 'c' },
+      { type: 'filter', x: 3, y: 1, color: 'green' },
+      { type: 'mirror', x: 3, y: 0, orient: '\\', locked: false },
+      { type: 'mirror', x: 4, y: 1, orient: '\\', locked: false },
+      { type: 'mirror', x: 3, y: 3, orient: '/', locked: false },
+      { type: 'mirror', x: 5, y: 3, orient: '\\', locked: false },
+      { type: 'mirror', x: 3, y: 4, orient: '/', locked: false },
+      { type: 'mirror', x: 4, y: 4, orient: '\\', locked: false },
+      { type: 'mirror', x: 5, y: 4, orient: '\\', locked: false }
+    ] },
+    { name: 'Nose to Nose', hint: 'Two beams, one narrow hall.', idea: 'Each beam is stopped by the pane at the far end of the hall, so each must pass by the near door and go round to enter by the far one.', width: 9, height: 5, par: 5, pieces: [
+      { type: 'source', x: 0, y: 2, dir: 'E', color: 'white' },
+      { type: 'source', x: 8, y: 2, dir: 'W', color: 'white' },
+      { type: 'crystal', x: 2, y: 0, color: 'white', id: 'a' },
+      { type: 'crystal', x: 4, y: 2, color: 'blue', id: 'b' },
+      { type: 'crystal', x: 5, y: 2, color: 'red', id: 'c' },
+      { type: 'filter', x: 3, y: 2, color: 'red' },
+      { type: 'filter', x: 6, y: 2, color: 'blue' },
+      { type: 'mirror', x: 1, y: 0, orient: '\\', locked: false },
+      { type: 'mirror', x: 7, y: 0, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 2, orient: '\\', locked: false },
+      { type: 'mirror', x: 2, y: 2, orient: '\\', locked: false },
+      { type: 'mirror', x: 7, y: 2, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 4, orient: '\\', locked: false },
+      { type: 'mirror', x: 2, y: 4, orient: '\\', locked: false },
+      { type: 'mirror', x: 7, y: 4, orient: '\\', locked: false }
+    ] },
+    { name: 'The Blue Room', hint: 'Mind how you come in, and how you leave.', idea: 'The white crystal must be reached through the unglazed side, and the beam that lights it turns red only on its way out.', width: 7, height: 6, par: 6, pieces: [
+      { type: 'source', x: 0, y: 2, dir: 'E', color: 'white' },
+      { type: 'source', x: 6, y: 4, dir: 'W', color: 'white' },
+      { type: 'crystal', x: 3, y: 0, color: 'red', id: 'a' },
+      { type: 'crystal', x: 0, y: 4, color: 'blue', id: 'b' },
+      { type: 'crystal', x: 3, y: 2, color: 'white', id: 'c' },
+      { type: 'filter', x: 3, y: 1, color: 'red' },
+      { type: 'filter', x: 2, y: 2, color: 'blue' },
+      { type: 'mirror', x: 1, y: 0, orient: '/', locked: false },
+      { type: 'mirror', x: 5, y: 0, orient: '/', locked: false },
+      { type: 'mirror', x: 4, y: 2, orient: '\\', locked: false },
+      { type: 'mirror', x: 2, y: 3, orient: '/', locked: false },
+      { type: 'mirror', x: 4, y: 3, orient: '/', locked: false },
+      { type: 'mirror', x: 5, y: 3, orient: '\\', locked: false },
+      { type: 'mirror', x: 1, y: 4, orient: '\\', locked: false },
+      { type: 'mirror', x: 1, y: 5, orient: '/', locked: false },
+      { type: 'mirror', x: 3, y: 5, orient: '\\', locked: false }
+    ] },
+    { name: 'Rose Window', hint: 'Every beam needs its pane, and every pane its beam.', idea: 'All four beams make the same small dance, and each inner mirror has to serve two of them, one on each face.', width: 7, height: 7, par: 5, pieces: [
+      { type: 'source', x: 2, y: 0, dir: 'S', color: 'white' },
+      { type: 'source', x: 6, y: 2, dir: 'W', color: 'white' },
+      { type: 'source', x: 0, y: 4, dir: 'E', color: 'white' },
+      { type: 'source', x: 4, y: 6, dir: 'N', color: 'white' },
+      { type: 'crystal', x: 1, y: 1, color: 'red', id: 'a' },
+      { type: 'crystal', x: 5, y: 1, color: 'red', id: 'b' },
+      { type: 'crystal', x: 1, y: 5, color: 'blue', id: 'c' },
+      { type: 'crystal', x: 5, y: 5, color: 'green', id: 'd' },
+      { type: 'filter', x: 3, y: 2, color: 'red' },
+      { type: 'filter', x: 2, y: 3, color: 'red' },
+      { type: 'filter', x: 4, y: 3, color: 'green' },
+      { type: 'filter', x: 3, y: 4, color: 'blue' },
+      { type: 'mirror', x: 4, y: 1, orient: '\\', locked: false },
+      { type: 'mirror', x: 1, y: 2, orient: '/', locked: false },
+      { type: 'mirror', x: 2, y: 2, orient: '\\', locked: false },
+      { type: 'mirror', x: 4, y: 2, orient: '/', locked: false },
+      { type: 'mirror', x: 2, y: 4, orient: '/', locked: false },
+      { type: 'mirror', x: 4, y: 4, orient: '/', locked: false },
+      { type: 'mirror', x: 5, y: 4, orient: '/', locked: false },
+      { type: 'mirror', x: 2, y: 5, orient: '\\', locked: false }
+    ] },
+    { name: 'White Thread', hint: 'Keep it white for as long as you can.', idea: 'One beam has to visit every white crystal, crossing its own path, before it may touch the blue pane.', width: 6, height: 5, par: 7, pieces: [
+      { type: 'source', x: 0, y: 2, dir: 'E', color: 'white' },
+      { type: 'crystal', x: 3, y: 0, color: 'blue', id: 'a' },
+      { type: 'crystal', x: 2, y: 2, color: 'white', id: 'b' },
+      { type: 'crystal', x: 2, y: 3, color: 'white', id: 'c' },
+      { type: 'crystal', x: 4, y: 3, color: 'white', id: 'd' },
+      { type: 'filter', x: 4, y: 2, color: 'blue' },
+      { type: 'mirror', x: 1, y: 0, orient: '\\', locked: false },
+      { type: 'mirror', x: 5, y: 0, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 2, orient: '\\', locked: false },
+      { type: 'mirror', x: 3, y: 2, orient: '/', locked: false },
+      { type: 'mirror', x: 5, y: 2, orient: '\\', locked: false },
+      { type: 'mirror', x: 1, y: 3, orient: '\\', locked: false },
+      { type: 'mirror', x: 3, y: 3, orient: '/', locked: false },
+      { type: 'mirror', x: 5, y: 3, orient: '/', locked: false },
+      { type: 'mirror', x: 3, y: 4, orient: '/', locked: false },
+      { type: 'mirror', x: 5, y: 4, orient: '/', locked: false }
+    ] }
+  ] };
+  if (typeof module !== 'undefined' && module.exports) module.exports = chapter;
+  else (root.LumenChapters = root.LumenChapters || {})['04'] = chapter;
+})(typeof window !== 'undefined' ? window : this);
