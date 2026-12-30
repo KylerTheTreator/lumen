@@ -178,3 +178,51 @@ person will find it.
   gates tell the story more than they make the puzzle.
 - The step in difficulty from chapter 1 to chapter 2 has not been judged by a person,
   nor has the order of the chapters.
+
+## Round 4: every part has to matter
+
+**Why:** the game's owner played up to level 2.6 and found that its green lamp and crystal had
+nothing to do with the rest of the puzzle. The checker had seen nothing wrong.
+
+**How:**
+- A new measure in tools/check.js finds lamps with nothing at stake and crystals that no
+  turn can put out. Both are errors now (see PLAN.md, "Checker").
+- An AI critic read all 74 boards with their answers; two AI designers fixed what failed and
+  then played each other's new boards blind, from text drawings. They had read the
+  critic's notes on the old boards, so this was not fully blind. **No person has played the new
+  boards yet.**
+
+**Changed boards** (names kept; where the rounds above describe these levels, they mean the
+old boards):
+
+| Level | Par | What was wrong | Idea now | Blind play |
+|---|---|---|---|---|
+| 1.1 First Light | 1 | two idle walls | same board without them | - |
+| 1.2 Two Birds | 2 | a crystal lit for free | one turn reaches one crystal, only the long road both | fine |
+| 1.3 Red and Blue | 2 | blue did nothing | blue's quick way home needs a mirror red needs the other way | fine |
+| 1.4 Stained Glass | 3 | a crystal lit for free | run the ring backwards, so that the filter comes first | strong |
+| 1.5 Fork | 3 | the split did not matter | only the half next to the near crystal can reach the far one | strong |
+| 1.7 Rusted Hinges | 3 | no use for the lock | the one mirror you want to turn is the bolted one | strong |
+| 1.8 Crossed Purposes | 5 | blue did nothing | blue needs three mirrors of white's loop turned the other way | strong |
+| 1.10 Lumen | 7 | a crystal lit for free | same board without it | - |
+| 2.3 The Bolt | 4 | four answers | one answer; red's quick road uses blue's corners | strong |
+| 2.6 Three-Part Song | 7 to 6 | green did nothing | each pair of colours shares one mirror, back to back | strong |
+| 6.2 Cold Shoulder | 4 | blue was a chore | blue's one-turn way runs through red's loop | fine |
+| 6.3 Birdcage | 5 | two separate puzzles | each light falls past the wrong bird and circles under the cage | strong |
+| 9.1 / 9.2 | 5 to 4 | one lamp asleep on each board | both want the short way; the middle crystal decides who gets it | fine / strong |
+| 9.3 / 9.4 | 5 to 4 | blue did nothing | moving the pane turns the traffic of both colours round | strong / strong |
+| 10.1 Change of Coat | 5 | red was a chore | red's quick road needs one of white's mirrors the other way | fine |
+| 10.2 The Blue Key | 5 | two mirrors nobody would try | same board without them | - |
+| 10.4 The Long Way In | 8 to 7 | 15 mirrors, joined only by a gate | 10 mirrors, 9 of them needed by both colours | strong |
+| 11.4 Flying Buttress | 8 | crystals lit for free, an errand along the roof | the right tower gets its light only from the left one | strong |
+
+Hints or idea lines corrected: 3.2, 3.5, 4.5, 5.4, 6.5, 8.4, 9.1, 9.3, 11.2.
+
+**Still weak or open:**
+- The same trick several times: "white crystal first, then the filter" is the key to 4.1, 4.5,
+  4.7, 8.1 and 10.1; 11.1 and 11.5 have the same plan as 7.7 (each colour opens the other's gate).
+- 1.6: its two halves are separate errands. 3.2 is close to 3.3. 4.5: the two lamps want their one shared
+  mirror the same way.
+- 8.7: the red pane and its crystal only use up a spare half beam. 10.5: crystal d looks added to
+  remove a second answer.
+- Most locks in chapter 6 change nothing when unlocked.

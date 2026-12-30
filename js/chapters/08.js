@@ -44,7 +44,7 @@
       { type: 'mirror', x: 1, y: 3, orient: '/', locked: false },
       { type: 'mirror', x: 3, y: 3, orient: '\\', locked: false }
     ] },
-    { name: 'Two Dyes', hint: 'Two panes, two colours. Something lit may have to go dark for a while.', idea: 'Red needs the top left mirror just as it is, so blue must go round the little knot and pass its own mirrors twice to get out.', width: 6, height: 6, par: 4, pieces: [
+    { name: 'Two Dyes', hint: 'Two panes, two colours. Something lit may have to go dark for a while.', idea: 'Red sets the mirror at the top of the little knot, so blue has to go all the way round the knot and strike two of its mirrors on both sides to get out.', width: 6, height: 6, par: 4, pieces: [
       { type: 'source', x: 4, y: 0, dir: 'S', color: 'white' },
       { type: 'crystal', x: 2, y: 0, color: 'red', id: 'a' },
       { type: 'crystal', x: 5, y: 3, color: 'blue', id: 'b' },

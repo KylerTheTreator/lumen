@@ -59,7 +59,7 @@
       { type: 'mirror', x: 2, y: 4, orient: '\\', locked: false },
       { type: 'mirror', x: 7, y: 4, orient: '\\', locked: false }
     ] },
-    { name: 'The Blue Room', hint: 'Mind how you come in, and how you leave.', idea: 'The white crystal must be reached through the unglazed side, and the beam that lights it turns red only on its way out.', width: 7, height: 6, par: 6, pieces: [
+    { name: 'The Blue Room', hint: 'Mind how you come in, and how you leave.', idea: 'The right lamp must reach the white crystal through the unglazed side and turn red only on its way out, while the left lamp, dyed blue, goes round the outside and home by the corner mirror they share.', width: 7, height: 6, par: 6, pieces: [
       { type: 'source', x: 0, y: 2, dir: 'E', color: 'white' },
       { type: 'source', x: 6, y: 4, dir: 'W', color: 'white' },
       { type: 'crystal', x: 3, y: 0, color: 'red', id: 'a' },

@@ -46,7 +46,7 @@
       { type: 'mirror', x: 6, y: 6, orient: '\\', locked: false },
       { type: 'mirror', x: 3, y: 5, orient: '/', locked: false }
     ] },
-    { name: 'Totem', hint: 'Three crystals and two panes. Which way into the first one?', idea: 'Two splitters in a row make three beams, but only if the light enters the first one from the side.', width: 9, height: 7, par: 5, pieces: [
+    { name: 'Totem', hint: 'Three crystals, two splitters. Which way into the first one?', idea: 'Two splitters in a row make three beams, but only if the light enters the first one from the side.', width: 9, height: 7, par: 5, pieces: [
       { type: 'source', x: 4, y: 0, dir: 'S', color: 'green' },
       { type: 'splitter', x: 4, y: 5, orient: '\\' },
       { type: 'splitter', x: 4, y: 2, orient: '/' },

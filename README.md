@@ -51,6 +51,9 @@ Open `index.html` in a browser. Light every crystal to win the level.
   exactly its own colour, and shows rays when lit.
 - **Filters** turn white light into their colour, pass that colour, and stop
   others. **Splitters** (dashed glass) send the beam straight on and reflect it.
+- Light is fast, but not instant: after a turn you can watch it run. A beam breaks at a
+  mirror and runs unbroken through a splitter or a crossing. `index.html?light=60` makes it
+  slower (ms per cell, normally 40), `?light=0` instant.
 - **Gates** open while the crystal with the same number is lit; a dashed wire
   joins the two. **Walls** stop light.
 
@@ -81,7 +84,8 @@ storage is available.
 
 1. Add the level to its file: `js/levels.js` is chapter 1, `js/chapters/02.js`
    and so on are the others. PLAN.md describes the format.
-2. `node tools/check.js 2` checks chapter 2; `node tools/check.js 2 3` draws level
+2. `node tools/check.js 2` checks chapter 2 (also that no lamp or crystal is left out of the
+   puzzle); `node tools/check.js 2 3` draws level
    2.3 and its answer.
 3. `node tools/playtest.js --shots 2` solves the chapter in headless Edge with real
    clicks and puts screenshots in `.scratch/shots/` (`--shots all`: every chapter).

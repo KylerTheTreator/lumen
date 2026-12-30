@@ -14,7 +14,7 @@
       { type: 'mirror', x: 4, y: 5, orient: '\\', locked: false },
       { type: 'wall', x: 2, y: 3 }
     ] },
-    { name: 'Side Entrance', hint: 'Read the wall first. Which way does it leave open?', idea: 'The wall blocks the column under the far crystal, so the beam has to cross its own path and come in along the top row instead.', width: 7, height: 5, par: 4, pieces: [
+    { name: 'Side Entrance', hint: 'Read the wall first. Which way does it leave open?', idea: 'The far crystal is lit at the start and has to be let go: the beam lights the near one first and, with the column walled off, comes back to the top row from below.', width: 7, height: 5, par: 4, pieces: [
       { type: 'source', x: 0, y: 0, dir: 'E', color: 'green' },
       { type: 'crystal', x: 3, y: 3, color: 'green', id: 'a' },
       { type: 'crystal', x: 6, y: 0, color: 'green', id: 'b' },
@@ -59,7 +59,7 @@
       { type: 'mirror', x: 8, y: 4, orient: '/', locked: false },
       { type: 'wall', x: 8, y: 2 }
     ] },
-    { name: 'Switchback', hint: 'Blue has the longer road. Red needs some of the same corners.', idea: 'A wall cuts blue off from the crystal just above its loop, so blue crosses its own path and goes round the edge, on mirrors red uses too.', width: 7, height: 6, par: 6, pieces: [
+    { name: 'Switchback', hint: 'Blue has the longer road. Red needs one of the same corners.', idea: 'A wall cuts blue off from the crystal just above its loop, so blue crosses its own path and goes round the edge, over the back of a mirror red uses too.', width: 7, height: 6, par: 6, pieces: [
       { type: 'source', x: 0, y: 0, dir: 'E', color: 'red' },
       { type: 'source', x: 6, y: 5, dir: 'W', color: 'blue' },
       { type: 'crystal', x: 3, y: 2, color: 'blue', id: 'a' },

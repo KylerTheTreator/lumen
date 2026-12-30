@@ -19,21 +19,24 @@ const MAX_LEAVES = 400000;
 // Beam trace in which an undecided mirror (orients[i] === null) stops the beam.
 // Lit crystals and open gates only ever grow as mirrors are decided, so the
 // search below may branch on just the mirrors a beam is waiting at.
-function trace(level, at, orients) {
+// Given a Map as `routes`, it also notes for each lit crystal the light's way
+// there: {source, piece, prev}, a chain of the mirrors and gates passed.
+function trace(level, at, orients, routes) {
   const ps = level.pieces, open = new Set();
   for (;;) {
     const lit = new Set(), waiting = new Set(), seen = new Set(), touched = new Map();
     const queue = [];
-    for (const p of ps) if (p.type === 'source') queue.push([p.x, p.y, p.dir, p.color || 'white']);
+    ps.forEach((p, i) => { if (p.type === 'source') queue.push([p.x, p.y, p.dir, p.color || 'white', routes && { source: i }]); });
     while (queue.length) {
-      const [x, y, dir, color] = queue.pop();
+      // Routes need the shortest way first; the plain search does not care.
+      let [x, y, dir, color, way] = routes ? queue.shift() : queue.pop();
       const key = x + ',' + y + dir + color;
       if (seen.has(key)) continue;
       seen.add(key);
       const nx = x + DIRS[dir][0], ny = y + DIRS[dir][1];
       if (nx < 0 || ny < 0 || nx >= level.width || ny >= level.height) continue;
       const i = at.get(nx + ny * level.width);
-      if (i === undefined) { queue.push([nx, ny, dir, color]); continue; }
+      if (i === undefined) { queue.push([nx, ny, dir, color, way]); continue; }
       const p = ps[i];
       if (p.type === 'wall' || p.type === 'source' || (p.type === 'gate' && !open.has(i))) continue;
       if (p.type === 'mirror') {
@@ -41,14 +44,18 @@ function trace(level, at, orients) {
         if (!touched.has(i)) touched.set(i, new Set());
         touched.get(i).add(dir);
         if (o === null) { waiting.add(i); continue; }
-        queue.push([nx, ny, REFLECT[o][dir], color]);
+        queue.push([nx, ny, REFLECT[o][dir], color, way && { source: way.source, piece: i, prev: way }]);
       } else if (p.type === 'splitter') {
-        queue.push([nx, ny, dir, color], [nx, ny, REFLECT[p.orient][dir], color]);
+        queue.push([nx, ny, dir, color, way], [nx, ny, REFLECT[p.orient][dir], color, way]);
       } else if (p.type === 'filter') {
-        if (color === 'white' || color === p.color) queue.push([nx, ny, dir, p.color]);
+        if (color === 'white' || color === p.color) queue.push([nx, ny, dir, p.color, way]);
       } else {
-        if (p.type === 'crystal' && color === (p.color || 'white')) lit.add(p.id);
-        queue.push([nx, ny, dir, color]);
+        if (p.type === 'crystal' && color === (p.color || 'white')) {
+          lit.add(p.id);
+          // Kept from the earliest round, so a gate's crystal never rests on that gate.
+          if (routes && !routes.has(p.id)) routes.set(p.id, way);
+        } else if (p.type === 'gate' && way) way = { source: way.source, piece: i, prev: way };
+        queue.push([nx, ny, dir, color, way]);
       }
     }
     let grew = false;
@@ -60,15 +67,20 @@ function trace(level, at, orients) {
 // par: fewest turns. minimal: how many different answers use exactly par turns.
 // paths: how many different answers there are, counting only mirrors a beam touches.
 // states: how many different light pictures the board can show at all.
-function solve(level) {
+// always: the crystals lit in every one of them.
+// Given `goal` (crystal ids), only par is worked out: the fewest turns that light those.
+function solve(level, goal) {
   const ps = level.pieces, at = new Map();
   ps.forEach((p, i) => at.set(p.x + p.y * level.width, i));
   const orients = ps.map((p) => (turnable(p) ? null : p.orient || null));
   const crystals = ps.filter((p) => p.type === 'crystal').length;
-  const out = { par: null, solution: null, minimal: 0, paths: 0, states: 0, capped: false, reached: new Set(), used: new Set() };
+  const out = { par: null, solution: null, minimal: 0, paths: 0, states: 0, capped: false, reached: new Set(), used: new Set(), always: null };
   (function go(turns, turned) {
     if (out.states >= MAX_LEAVES) { out.capped = true; return; }
+    if (goal && out.par !== null && turns >= out.par) return;
     const r = trace(level, at, orients);
+    // Lit crystals stay lit however the undecided mirrors are set.
+    if (goal && goal.every((id) => r.lit.has(id))) { out.par = turns; return; }
     if (r.waiting.size) {
       const i = r.waiting.values().next().value;
       out.reached.add(i);
@@ -83,6 +95,8 @@ function solve(level) {
       return;
     }
     out.states++;
+    if (goal) return;
+    out.always = new Set([...r.lit].filter((id) => !out.always || out.always.has(id)));
     if (!crystals || r.lit.size < crystals) return;
     out.paths++;
     r.touched.forEach((_, i) => out.used.add(i));
@@ -179,6 +193,47 @@ function lazy(level, limit) {
   return best;
 }
 
+// How the sources depend on each other in the answer. For each source:
+//   crystals  those its light reaches first
+//   needed    turnable mirrors on the light's way to them (what it does later does not count)
+//   shared    needed mirrors that another source needs too
+//   turns     how many needed mirrors the answer turns
+//   alone     the fewest turns that light its crystals, ignoring all others
+//   idle      it lights nothing
+//   apart     it has nothing to do with the other sources that light something
+function dependence(level, solution) {
+  const ps = level.pieces, at = new Map();
+  ps.forEach((p, i) => at.set(p.x + p.y * level.width, i));
+  const turned = new Set(solution.map((c) => at.get(c.x + c.y * level.width)));
+  const routes = new Map();
+  trace(level, at, ps.map((p, i) => (turned.has(i) ? flip(p.orient) : p.orient || null)), routes);
+  const sources = ps.map((p, i) => i).filter((i) => ps[i].type === 'source')
+    .map((i) => ({ i, crystals: [], needed: new Set(), linked: false }));
+  const of = new Map(sources.map((s) => [s.i, s]));
+  routes.forEach((way, id) => {
+    const s = of.get(way.source);
+    s.crystals.push(id);
+    for (let w = way; w.prev; w = w.prev) {
+      const p = ps[w.piece];
+      if (turnable(p)) s.needed.add(w.piece);
+      if (p.type !== 'gate') continue;
+      const opener = of.get(routes.get(p.crystal).source);
+      if (opener !== s) s.linked = opener.linked = true;
+    }
+  });
+  const users = new Map();
+  for (const s of sources) s.needed.forEach((i) => users.set(i, (users.get(i) || 0) + 1));
+  const working = sources.filter((s) => s.crystals.length).length;
+  for (const s of sources) {
+    s.shared = [...s.needed].filter((i) => users.get(i) > 1);
+    s.turns = [...s.needed].filter((i) => turned.has(i)).length;
+    s.idle = !s.crystals.length;
+    s.alone = s.idle ? null : solve(level, s.crystals).par;
+    s.apart = !s.idle && working > 1 && !s.shared.length && !s.linked && s.alone === s.turns;
+  }
+  return { sources, shared: [...users.values()].filter((n) => n > 1).length };
+}
+
 function shapeErrors(level) {
   const e = [], cells = new Set(), ids = new Set();
   if (!level.name) e.push('no name');
@@ -204,6 +259,7 @@ function shapeErrors(level) {
 }
 
 const at2 = (p) => '(' + p.x + ',' + p.y + ')';
+const sourceName = (p) => (p.color || 'white') + ' source ' + at2(p);
 
 function analyse(level) {
   const errors = shapeErrors(level), warnings = [];
@@ -215,6 +271,17 @@ function analyse(level) {
   if (level.par !== r.par) errors.push('par is ' + level.par + ', solver says ' + r.par);
   if (r.minimal !== 1) errors.push(r.minimal + ' different answers at par (want 1)');
   if (r.paths > 1) (r.paths > 4 ? errors : warnings).push(r.paths + ' different answers in all (want 1, at most 4)');
+
+  const dep = dependence(level, r.solution);
+  for (const s of dep.sources) {
+    if (s.idle) errors.push(sourceName(ps[s.i]) + ' is idle: it lights nothing the answer needs');
+    if (s.apart) errors.push(sourceName(ps[s.i]) + ' is apart: it has nothing to do with the other sources');
+  }
+  // Nothing but, at most, one mirror they happen to agree on ties the colours.
+  const working = dep.sources.filter((s) => !s.idle);
+  if (working.length > 1 && dep.shared <= 1 && working.every((s) => !s.linked && s.alone === s.turns)) warnings.push('colours do not get in each other\'s way');
+  // A search cut short has not seen every picture.
+  if (!r.capped) for (const p of ps) if (p.type === 'crystal' && r.always.has(p.id)) errors.push('crystal ' + p.id + ' ' + at2(p) + ' is free: lit however the mirrors are turned');
 
   const vary = (fn) => { const v = solve(Object.assign({}, level, { pieces: fn(ps) })); return v.par === null || v.par !== r.par || v.paths !== r.paths; };
   const idle = [];
@@ -245,7 +312,7 @@ function analyse(level) {
   r.solution.forEach((c) => Engine.turn(g, c.x, c.y));
   if (!Engine.trace(g).won) errors.push('engine disagrees with this solver');
   return {
-    errors, warnings, r, mirrors: mirrors.length, keep: keep.length, decoys: decoys.length, twoSided,
+    errors, warnings, r, sources: dep.sources, shared: dep.shared, apart: dep.sources.filter((s) => s.apart).length, mirrors: mirrors.length, keep: keep.length, decoys: decoys.length, twoSided,
     litAtStart: start.lit.length, crystals: ps.filter((p) => p.type === 'crystal').length,
     first: follow(level, (c) => c[0]), last: follow(level, (c) => c[c.length - 1]), random: followRandom(level, 200), lazy: lazyMoves
   };
@@ -312,7 +379,7 @@ function main() {
     return;
   }
   let failed = false;
-  console.log('level                       size  mirrors keep decoy 2side  par answers  states  follow(first last rnd%)  lazy moves');
+  console.log('level                       size  mirrors keep decoy 2side shared apart  par answers  states  follow(first last rnd%)  lazy moves');
   for (const c of chosen) {
     if (c.broken) { failed = true; console.log(c.n + ': cannot load: ' + c.broken); continue; }
     c.levels.forEach((lv, k) => {
@@ -321,7 +388,7 @@ function main() {
       const label = (c.n + '.' + (k + 1)).padEnd(5) + ' ' + String(lv.name).padEnd(20).slice(0, 20);
       if (a.mirrors !== undefined) {
         console.log(label + (lv.width + 'x' + lv.height).padStart(6) + String(a.mirrors).padStart(9) + String(a.keep).padStart(5) + String(a.decoys).padStart(6) +
-          String(a.twoSided).padStart(6) + String(a.r.par).padStart(5) + String(a.r.paths).padStart(8) + String(a.r.states).padStart(8) +
+          String(a.twoSided).padStart(6) + String(a.shared).padStart(7) + String(a.apart).padStart(6) + String(a.r.par).padStart(5) + String(a.r.paths).padStart(8) + String(a.r.states).padStart(8) +
           '   ' + (a.first ? 'solves' : '-').padStart(6) + (a.last ? 'solves' : '-').padStart(8) + String(a.random).padStart(5) + String(a.lazy === null ? '-' : a.lazy).padStart(12));
       } else console.log(label);
       for (const o of all) o.levels.forEach((other, j) => {
@@ -335,6 +402,12 @@ function main() {
       a.warnings.forEach((w) => console.log('      warn  ' + w));
       if (a.errors.length) failed = true;
       if (only) {
+        if (a.sources) console.log('\n' + a.sources.map((s) => {
+          const list = (m) => [...m].map((i) => at2(lv.pieces[i])).join(' ') || 'none';
+          return sourceName(lv.pieces[s.i]) + ': lights ' + (s.crystals.join(' ') || 'nothing') + '; needs ' + list(s.needed) +
+            '; shared ' + list(s.shared) + '; turns ' + s.turns + '; par alone ' + (s.alone === null ? '-' : s.alone) +
+            (s.idle ? '' : '; cheapest answer alone ' + (s.alone < s.turns ? 'clashes' : 'does not clash') + ' with the others');
+        }).join('\n'));
         console.log('\n' + draw(lv));
         if (a.r && a.r.solution) {
           const g = Engine.createGame(lv);
@@ -347,5 +420,5 @@ function main() {
   process.exitCode = failed ? 1 : 0;
 }
 
-module.exports = { solve, analyse, lazy, follow, followRandom, similarity, draw, shapeErrors };
+module.exports = { solve, analyse, dependence, lazy, follow, followRandom, similarity, draw, shapeErrors };
 if (require.main === module) main();

@@ -15,8 +15,8 @@ never reset, stash, checkout or rebase. Stay on the current branch.
 - Classic `<script>` tags only (no ES modules: the game runs from file://).
 - Every file in `js/` except `ui.js` works in both browser and Node: a browser
   global, and `module.exports` in Node.
-- Script order: levels.js, chapters/*.js, pack.js, progress.js, engine.js, ui.js.
-  No libraries, no build.
+- Script order: levels.js, chapters/*.js, pack.js, progress.js, engine.js, light.js,
+  ui.js. No libraries, no build.
 
 ## Layout of files
 | File | Global | What |
@@ -26,6 +26,7 @@ never reset, stash, checkout or rebase. Stay on the current branch.
 | `js/pack.js` | `LumenPack` | joins them: `{levels, chapters: [{number, name, blurb, start, count}]}`; empty chapters are left out |
 | `js/progress.js` | `LumenProgress` | saved progress, unlock rules, level numbers (no DOM) |
 | `js/engine.js` | `LumenEngine` | beam rules and moves |
+| `js/light.js` | `LumenLight` | when light arrives and when it is gone, while it travels (no DOM) |
 | `js/ui.js` | `lumen` (test hooks) | everything on screen |
 | `tools/check.js` | | fast solver and quality checks |
 | `tools/solve.js` | | table of answers; exports the exhaustive solver |
@@ -87,6 +88,7 @@ Run as a script it prints a table for all chapters, using the fast solver of
 if any level has an ERROR. Columns:
 - `mirrors`: turnable mirrors. `keep`: those the answer uses unturned. `decoy`: those
   no answer uses. `2side`: mirrors the answer hits on both faces.
+- `shared`: needed mirrors that two or more sources need. `apart`: apart sources.
 - `par`; `answers`: different winning pictures (want 1); `states`: different light
   pictures the board can show.
 - `follow`: does a player win who turns each mirror a beam touches once, always the
@@ -96,7 +98,24 @@ if any level has an ERROR. Columns:
   `-`: does not get there within twice par plus 6. At or below par is a warning: the
   level needs no idea.
 
-With a level number it also draws the board and its answer. Levels should resist
+**Parts that have nothing to do with each other.** A source's *needed* mirrors are
+the turnable mirrors on its light's way (in the answer) to the crystals it lights,
+up to the last of them; what the beam does after that does not count. A gate's
+crystal is lit first, by its own way. These are ERRORs:
+- An *apart* source: no needed mirror is needed by another source, no gate links its
+  way with another's (either direction), and its par alone (fewest turns that light
+  just its crystals) equals the turns it takes in the answer. So two colours that only
+  compete for a mirror are not apart. A level with only one working source has none.
+- An *idle* source: it lights nothing the answer needs.
+- A *free* crystal: lit in every light picture the board can show.
+
+WARNING "colours do not get in each other's way": two or more working sources, each
+with par alone equal to its turns, no gate between sources, and at most one shared
+needed mirror.
+
+With a level number it also lists, per source, the crystals it lights, its needed and
+shared mirrors, turns, par alone and whether that cheapest way alone clashes with the
+others (par alone below turns), and draws the board and its answer. Levels should resist
 these naive players; chapter 1 is the exception.
 
 ## Chapter order
@@ -113,6 +132,18 @@ Intros are easy. Par rises roughly from 1 to 10. No level starts won.
 ## Browser hooks (for ui and playtester)
 - `window.lumen.loadLevel(i)` (index in `LumenPack.levels`, ignores locks), `window.lumen.game`
   (current game object), for testing only.
+- The game moves at once; the light on screen follows (`js/light.js`).
+  `lumen.settled` is true when nothing on the board is moving any more (light, its afterglow, mirrors,
+  beams sliding side by side). `lumen.winTime` is the clock time at which the last
+  crystal of a solved board lights up (0 while unsolved); the win dialog comes
+  `WIN_DELAY` later.
+- One clock drives everything on screen. `lumen.clock.freeze()` stops it and returns
+  its time, `lumen.clock.set(ms)` stops it at `ms` and redraws, `lumen.clock.now()`
+  reads it, `lumen.clock.resume()` lets it run on from where it is. A click on a
+  stopped board happens at that time, so `set` can then walk through the frames of one
+  turn. Setting a time before the last change of the board shows nothing useful.
+- `index.html?light=60`: light takes 60 ms per cell (default `LIGHT_MS_PER_CELL` in
+  `js/ui.js`); `?light=0` is instant, as is the reduced-motion setting of the system.
 - localStorage key `lumen.progress.2`: `{version: 2, best: {level name: moves},
   opened: [level names]}`. Before a win is saved, what is stored is merged in, so two
   open tabs do not erase each other's progress.

@@ -123,7 +123,28 @@ async function withGame(run, dir = root) {
       waiting[++id] = (m) => (m.error ? rej(new Error(method + ': ' + m.error.message)) : res(m.result));
       ws.send(JSON.stringify({ id, method, params }));
     });
-    const js = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result.value;
+    // Throws what the page throws, so a broken expression cannot pass for a value.
+    const js = async (expr) => {
+      const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true });
+      if (r.exceptionDetails) throw new Error(expr.slice(0, 80) + ': ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+      return r.result.value;
+    };
+    // Waits for the game, however long a busy machine takes to load it.
+    const ready = async () => {
+      for (let i = 0; i < 300; i++) {
+        // While one page replaces another, asking fails: ask again.
+        if (await js('!window.lumenOld && !!window.lumen && document.readyState === "complete"').catch(() => false)) return;
+        await sleep(100);
+      }
+      throw new Error('the game did not load within 30 s');
+    };
+    // Reloads and waits for the new page; the old one is marked so it cannot answer for it.
+    const reload = async () => {
+      await js('window.lumenOld = true');
+      await send('Page.reload');
+      await ready();
+      await sleep(500);
+    };
     const shot = async (file) => {
       const r = await send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
@@ -151,17 +172,32 @@ async function withGame(run, dir = root) {
       await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }, { name: 'pointer', value: 'coarse' }] });
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
-      await send('Page.reload');
-      await sleep(1500);
+      await reload();
     };
     const size = async (w, h) => { await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await sleep(400); };
+
+    // Light takes time to travel. settle() waits until nothing on the board is
+    // moving; pastWin(ms) until ms after the last crystal lit up (on a board
+    // that is not solved it just settles and waits ms).
+    const settle = async () => {
+      for (let i = 0; i < 200; i++) {
+        if (await js('lumen.settled')) return;
+        await sleep(50);
+      }
+      errors.push('the light did not settle within 10 s');
+    };
+    const pastWin = async (ms) => {
+      await settle();
+      const left = await js('lumen.winTime ? lumen.winTime + ' + ms + ' - lumen.clock.now() : ' + ms);
+      if (left > 0) await sleep(left);
+    };
 
     await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
     await size(1366, 650);
     await send('Page.navigate', { url: pathToFileURL(path.join(dir, 'index.html')).href });
-    for (let i = 0; i < 100 && !(await js('!!window.lumen && document.readyState === "complete"')); i++) await sleep(100);
+    await ready();
     await sleep(500);
-    await run({ send, js, shot, mouse, tap, clickBoard, size, phone, errors });
+    await run({ send, js, shot, mouse, tap, clickBoard, size, phone, reload, settle, pastWin, errors });
     await send('Browser.close').catch(() => {});
   } finally {
     if (ws) ws.close();
@@ -180,7 +216,7 @@ async function shootChapters(arg, onPhone) {
   let count = 0;
   const problem = (text) => { problems.push(text); console.log('PROBLEM ' + text); };
 
-  await withGame(async ({ send, js, shot, clickBoard, phone, errors }) => {
+  await withGame(async ({ send, js, shot, clickBoard, phone, settle, pastWin, errors }) => {
     if (onPhone) await phone(390, 664);
     // The page's own levels, so that a file being edited meanwhile does no harm.
     const pack = JSON.parse(await js('JSON.stringify(LumenPack)'));
@@ -194,7 +230,8 @@ async function shootChapters(arg, onPhone) {
       const notes = [];
       count++;
       await js('window.lumen.loadLevel(' + i + ')');
-      await sleep(250);
+      await sleep(100);
+      await settle();
       await shot(file + '-start.png');
       const side = await js('(()=>{const a=document.querySelector("aside");return a.scrollHeight-a.clientHeight})()');
       if (side > 0) notes.push('side panel ' + side + 'px too tall');
@@ -207,7 +244,7 @@ async function shootChapters(arg, onPhone) {
         if (!end.won) problem(label + ': not won after ' + r.solution.length + ' clicks');
         else if (end.moves !== lv.par) problem(label + ': won in ' + end.moves + ', par says ' + lv.par);
         // After the sparks, before the dialog covers part of the board.
-        await sleep(1600);
+        await pastWin(1600);
         await shot(file + '-solved.png');
         if (end.won) {
           let dialog = '';
@@ -228,7 +265,7 @@ async function shootChapters(arg, onPhone) {
 async function browser() {
   const problems = [];
   await withGame(async (page) => {
-    const { send, js, mouse, size, errors } = page;
+    const { send, js, mouse, size, reload, settle, pastWin, errors } = page;
     const shot = (name) => page.shot(path.join(shots, name + '.png'));
     const check = (ok, text) => { if (!ok) { problems.push(text); console.log('PROBLEM: ' + text); } };
     const clickCell = (n, c) => page.clickBoard(LEVELS[n].width, c);
@@ -260,6 +297,7 @@ async function browser() {
       const sol = solve(lv).solution;
       let h = await hud();
       check(h.lv === n + 1 && h.moves === 0 && !h.overlay, name + ' not freshly loaded: ' + JSON.stringify(h));
+      await settle();
       await shot(name + '-start');
       const overflow = await js('[document.documentElement.scrollWidth,document.documentElement.scrollHeight, ...[...document.querySelectorAll("aside")].map(a=>a.scrollHeight-a.clientHeight)]');
       check(overflow[0] <= 1366 && overflow[1] <= 651 && // 1px is the hidden screen-reader node
@@ -290,9 +328,9 @@ async function browser() {
       // level 2 is deliberately solved over par
       if (n === 1) { await act(spare); await act(spare); await act(spare); await act(spare); }
       for (let k = 0; k < sol.length; k++) await act(sol[k]);
-      await sleep(350);
+      await pastWin(350);
       await shot(name + '-winfx');
-      await sleep(2100);
+      await pastWin(2300);
       h = await hud();
       const want = lv.par + (n === 1 ? 4 : 0);
       check(h.overlay && h.moves === want, name + ' win/moves wrong ' + JSON.stringify(h));
@@ -305,7 +343,7 @@ async function browser() {
         await sleep(200);
       }
       if (n === 4) {
-        await send('Page.reload'); await sleep(900);
+        await reload();
         h = await hud();
         check(h.lv === 6, 'after reload expected level 6, got ' + h.lv);
         console.log('stored: ' + await js('localStorage.getItem("lumen.progress.2")'));
@@ -328,20 +366,20 @@ async function browser() {
 
     for (const [w, ht] of [[1024, 600], [800, 600]]) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: ht, deviceScaleFactor: 1, mobile: false });
-      await js('window.lumen.loadLevel(9)'); await sleep(500);
+      await js('window.lumen.loadLevel(9)'); await sleep(100); await settle(); await sleep(400);
       await shot('size-' + w);
     }
 
     /* ---------- round 2: interaction, storage, flicker, sizes ---------- */
-    const load = async (n) => { await js('window.lumen.loadLevel(' + n + ')'); await sleep(150); };
+    const load = async (n) => { await js('window.lumen.loadLevel(' + n + ')'); await sleep(50); await settle(); };
     const solveNow = async (n) => { for (const c of solve(LEVELS[n]).solution) await clickCell(n, c); };
     const dlg = () => js('overlay.hidden?"":document.getElementById("dialog-title").textContent');
     const focused = () => js('(document.activeElement.innerText||document.activeElement.id||document.activeElement.tagName).replace(/\\s+/g," ")');
     await size(1366, 650);
 
-    // Things done during the 2 s win delay.
+    // Things done between the winning click and the win dialog.
     const during = async (label, fn, want) => {
-      await load(2); await solveNow(2); await sleep(300); await fn(); await sleep(2300);
+      await load(2); await solveNow(2); await sleep(300); await fn(); await pastWin(2300);
       const h = await hud();
       console.log('delay/' + label + ': level ' + h.lv + ' moves ' + h.moves + ' dialog "' + h.overlay + '"');
       check(want(h), 'delay/' + label + ' ' + JSON.stringify(h));
@@ -370,7 +408,7 @@ async function browser() {
     console.log('40 rapid clicks: moves ' + (await hud()).moves);
     for (let i = 0; i < 45; i++) await key('u');
     check((await hud()).moves === 0, 'undo after rapid clicks');
-    await load(2); await solveNow(2); await sleep(2300);
+    await load(2); await solveNow(2); await pastWin(2300);
     await key('Enter'); await key('Enter'); await key('Enter'); await sleep(200);
     console.log('Enter x3 on win dialog: level ' + (await hud()).lv + ' moves ' + (await hud()).moves);
 
@@ -381,7 +419,7 @@ async function browser() {
     console.log('level list walk: ' + walk.join(' | '));
     await shot('kbd-levels');
     await key('Escape');
-    await load(2); await solveNow(2); await sleep(2300);
+    await load(2); await solveNow(2); await pastWin(2300);
     const w2 = [await focused()];
     for (const k of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) { await key(k); w2.push(k + ' > ' + await focused()); }
     console.log('win dialog walk: ' + w2.join(' | '));
@@ -399,7 +437,7 @@ async function browser() {
     for (let i = 0; i < 3; i++) { await shot('frame-' + i); await sleep(230); }
 
     // Win animation and the board just before the dialog.
-    for (const n of [8, 9]) { await load(n); await solveNow(n); await sleep(1800); await shot('predialog-' + (n + 1)); await sleep(600); }
+    for (const n of [8, 9]) { await load(n); await solveNow(n); await pastWin(1800); await shot('predialog-' + (n + 1)); await sleep(600); }
 
     // Hover and keyboard cursor.
     await load(6);
@@ -415,7 +453,7 @@ async function browser() {
       const o = await js('[document.documentElement.scrollWidth, document.getElementById("stage").clientHeight, parseFloat(board.style.width), parseFloat(board.style.height)]');
       console.log('size ' + w + 'x' + h + ': scrollWidth ' + o[0] + ' stageH ' + o[1] + ' board ' + o[2] + 'x' + o[3]);
       await key('Escape'); await sleep(300); await shot('narrow-' + w + '-levels'); await key('Escape');
-      await solveNow(9); await sleep(2300); await shot('narrow-' + w + '-end'); await load(9);
+      await solveNow(9); await pastWin(2300); await shot('narrow-' + w + '-end'); await load(9);
     }
     await size(1366, 650);
 
@@ -423,7 +461,7 @@ async function browser() {
     for (const bad of ['{oops', 'null', '7', '"x"', '[]', '{"unlocked":"9","best":[1,2]}', '{"unlocked":1e99,"best":{"0":-5,"3":"a","99":1}}', '{"best":null,"unlocked":-4}', '{"unlocked":4.7,"best":{"2":0}}']) {
       await js('localStorage.setItem("lumen.progress.2",' + JSON.stringify(bad) + ')');
       const before = errors.length;
-      await send('Page.reload'); await sleep(600);
+      await reload();
       const h = await hud();
       await key('Escape');
       const open = await js('[...document.querySelectorAll(".levels button")].filter(b=>!b.disabled).length');
@@ -434,7 +472,7 @@ async function browser() {
     const oldSave = '{"unlocked":4,"best":{"0":1,"1":3,"2":2,"3":4}}';
     const stored = async (k) => js('localStorage.getItem("' + k + '")');
     await js('localStorage.removeItem("lumen.progress.2");localStorage.setItem("lumen.progress",' + JSON.stringify(oldSave) + ')');
-    await send('Page.reload'); await sleep(600);
+    await reload();
     check((await hud()).lv === 5, 'old save should start at 1.5');
     await js('localStorage.setItem("lumen.progress.2",' + JSON.stringify('{"version":2,"best":{"Two Birds":2,"Lumen":8},"opened":[]}') + ')');
     await solveNow(4); await sleep(200);
@@ -444,7 +482,7 @@ async function browser() {
     // Reset: nothing comes back, also not from the old save, which stays untouched.
     await key('Escape'); await sleep(300);
     for (const i of [2, 2]) await clickEl('#dialog-buttons button:nth-child(' + i + ')');
-    await send('Page.reload'); await sleep(600);
+    await reload();
     check((await hud()).lv === 1 && await stored('lumen.progress.2') === '{"version":2,"best":{},"opened":[]}', 'reset did not stay');
     check(await stored('lumen.progress') === oldSave, 'the old save was changed');
     console.log('old save, two tabs, reset: checked');

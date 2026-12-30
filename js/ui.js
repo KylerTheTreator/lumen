@@ -1,26 +1,53 @@
 (function () {
   'use strict';
 
+  /* ---------- tuning: timing and looks ----------
+     Times in ms, sizes in cells (1 = the width of a board cell). */
+  var LIGHT_MS_PER_CELL = 40;  // light crossing one cell; index.html?light=60 overrides, ?light=0 is instant
+  var MIRROR_DELAY = 80;       // from the click until the new front leaves the turned mirror
+  var SPIN_MS = 120;           // a mirror turning
+  var LANE_OPEN_MS = 80;       // beams moving apart at a click: done before new light arrives
+  var SHIFT_MS = 150;          // beams coming back together once one of them has gone
+  var WIN_DELAY = 2000;        // from the last crystal lighting up to the dialog
+  // The bright dot at the front of moving light.
+  var HEAD = { radius: 0.08, glow: 0.32, alpha: 0.85 };
+  // The fading trace of the old path, under the beams. none with reduced motion or ?light=0.
+  var AFTERGLOW = { ms: 300, main: { width: 0.07, alpha: 0.4 }, glow: { width: 0.17, alpha: 0.2 } };
+  // White light's travelling diamond is dark, so that it shows on the white beam.
+  var WHITE_SYMBOL = { size: 0.1, fill: '#26337a', outline: 0.018 };
+  var WIRE_CLEAR = 0.43;       // gate wires stop this far from the middle of a mirror: they pass under it
+  // The mirror bar, drawn over the light.
+  var BAR = {
+    halfLength: 0.33,
+    width: 0.2,
+    outline: 0.045,  // dark edge that keeps the light apart from the bar
+    gap: 0.025,      // beams end this far outside the outline
+    stack: 0.055,    // a further colour on the same face ends this much further out
+    turnable: { face: '#cfe6fb', body: '#4f7cab' },
+    locked: { face: '#bfc4d1', body: '#585e6e' },
+    dark: '#04060e'
+  };
+
   var Engine = window.LumenEngine;
+  var Light = window.LumenLight;
+  var DIRS = Engine && Engine.DIRS, REFLECT = Engine && Engine.REFLECT;
   var Progress = window.LumenProgress;
   var PACK = window.LumenPack;
   var LEVELS = PACK && PACK.levels;
 
-  var WIN_DELAY = 2000;
   var COLORS = {
     white: { main: '#e9f0ff', glow: '#8fa6ff', letter: 'W', label: 'white' },
     red:   { main: '#ff5a5f', glow: '#ff1f35', letter: 'R', label: 'red' },
     green: { main: '#4dea7a', glow: '#10c84a', letter: 'G', label: 'green' },
     blue:  { main: '#55a8ff', glow: '#1668ff', letter: 'B', label: 'blue' }
   };
-  var DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
 
   var $ = function (id) { return document.getElementById(id); };
   var canvas = $('board');
   var ctx = canvas.getContext('2d');
   var overlay = $('overlay');
 
-  if (!Engine || !Progress || !LEVELS || !LEVELS.length) {
+  if (!Engine || !Light || !Progress || !LEVELS || !LEVELS.length) {
     $('hint').textContent = 'Lumen could not load: a file in the js folder is missing or has an error.';
     return;
   }
@@ -33,6 +60,19 @@
     var r = window.devicePixelRatio || 1;
     return touch ? Math.min(2, r) : r;
   }
+
+  var reducedMotion = !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function lightSpeed() {
+    if (reducedMotion) return 0;
+    var asked = /[?&]light=(\d+(\.\d+)?)(&|$)/.exec(window.location.search);
+    return asked ? Number(asked[1]) : LIGHT_MS_PER_CELL;
+  }
+
+  // The one clock for everything that moves. It can be stopped and set, see
+  // window.lumen.clock.
+  var frozen = null, clockShift = 0;
+  function now() { return frozen !== null ? frozen : performance.now() + clockShift; }
 
   // Level hints say "click".
   function wording(text) {
@@ -52,8 +92,11 @@
     cell: 64,
     pad: 14,
     spin: {},        // piece index -> start time of turn animation
-    wonAt: 0,        // time of the win, 0 while unsolved
-    winTimer: 0,
+    light: null,     // where the light is on its way, see js/light.js
+    ease: {},        // values that slide to a new setting, see aim()
+    wonAt: 0,        // time of the winning move, 0 while unsolved
+    winAt: 0,        // time the last crystal lights up on screen
+    resultDue: false, // the win screen is still to come
     result: null,    // what the last win changed, for the win screen
     wires: [],       // gate links with their curves, see buildWires
     view: 0,         // chapter shown in the level list
@@ -85,15 +128,17 @@
   function loadLevel(i) {
     i = Math.max(0, Math.min(LEVELS.length - 1, Math.floor(Number(i)) || 0));
     closeOverlay();
-    clearTimeout(state.winTimer);
     state.index = i;
     state.level = LEVELS[i];
     state.game = Engine.createGame(state.level);
     state.signature = '';
     state.spin = {};
     state.wonAt = 0;
+    state.resultDue = false;
     state.result = null;
     state.hover = null;
+    state.ease = {};
+    state.light = Light.create(state.level, { cellMs: lightSpeed(), mirrorDelay: MIRROR_DELAY, afterglow: AFTERGLOW.ms });
     var first = state.level.pieces.filter(isTurnable)[0];
     state.cursor = first ? { x: first.x, y: first.y } : { x: 0, y: 0 };
     var chapter = Progress.chapterOf(PACK, i);
@@ -107,8 +152,8 @@
     $('stage').style.setProperty('--rows', state.level.height);
     buildLegend();
     $('legend').scrollTop = 0;
-    layout();
     sync();
+    layout();
     announce('Level ' + Progress.label(PACK, i) + ', ' + state.level.name + '. ' + (state.level.hint || ''));
   }
 
@@ -121,36 +166,45 @@
   }
 
   // Re-reads the game object; also picks up changes made through window.lumen.game.
+  // The game moves at once; state.light says what is to be seen of it and when.
   function sync() {
     var g = state.game;
     var sig = g.orients.join(',') + '|' + g.moves;
     if (sig === state.signature) return;
     var fresh = state.signature === '';
-    var now = performance.now();
-    if (!fresh) {
+    var t = now();
+    if (!fresh && !reducedMotion) {
       for (var i = 0; i < g.orients.length; i++) {
-        if (g.orients[i] !== state.orients[i]) state.spin[i] = now;
+        if (g.orients[i] !== state.orients[i]) state.spin[i] = t;
       }
     }
     state.signature = sig;
     state.orients = g.orients.slice();
     state.trace = Engine.trace(g);
+    state.light.change(g, t, state.trace);
+    aimShifts(t, fresh);
     updateHud();
-    if (state.trace.won && !state.wonAt) onWin();
+    if (state.trace.won && !state.wonAt) onWin(t);
     else if (!state.trace.won && state.wonAt) {
       state.wonAt = 0;
-      clearTimeout(state.winTimer);
+      state.resultDue = false;
       if (state.screen === 'win' || state.screen === 'end') closeOverlay();
     }
   }
 
   function updateHud() {
-    var total = state.level.pieces.filter(function (p) { return p.type === 'crystal'; }).length;
     $('moves').textContent = state.game.moves;
-    $('crystals').textContent = state.trace.lit.length + '/' + total;
+    updateCrystals(now());
     $('btn-undo').disabled = !state.game.history.length;
     $('btn-restart').disabled = !state.game.moves && !state.game.history.length;
     updateNext();
+  }
+
+  // The counter goes with the light on screen.
+  function updateCrystals(t) {
+    var total = state.level.pieces.filter(function (p) { return p.type === 'crystal'; }).length;
+    var text = state.light.lit(t).length + '/' + total;
+    if ($('crystals').textContent !== text) $('crystals').textContent = text;
   }
 
   function isLast() { return state.index === LEVELS.length - 1; }
@@ -159,7 +213,7 @@
 
   function updateNext() { $('btn-next').disabled = !canGoNext(); }
 
-  function onWin() {
+  function onWin(t) {
     var i = state.index;
     var c = Progress.chapterOf(PACK, i), ch = PACK.chapters[c];
     var moves = state.game.moves;
@@ -168,7 +222,9 @@
     progress = Progress.merge(progress, loadProgress());
     var before = Progress.stats(progress, PACK, c);
     var wasOpen = more && Progress.chapterOpen(progress, PACK, c + 1);
-    state.wonAt = performance.now();
+    state.wonAt = t;
+    state.winAt = Math.max(t, state.light.winAt());
+    state.resultDue = true; // frame() shows it, WIN_DELAY after winAt
     Progress.record(progress, PACK, i, moves);
     saveProgress();
     var after = Progress.stats(progress, PACK, c);
@@ -179,7 +235,6 @@
     };
     updateNext();
     announce('Solved in ' + plural(moves, 'move') + '.');
-    state.winTimer = setTimeout(showResult, WIN_DELAY);
   }
 
   function doTurn(x, y) {
@@ -196,10 +251,8 @@
     if (state.screen === 'levels') return;
     closeOverlay();
     Engine.restart(state.game);
-    state.signature = '';
-    state.spin = {};
     state.wonAt = 0;
-    clearTimeout(state.winTimer);
+    state.resultDue = false;
     sync();
     announce('Level restarted.');
   }
@@ -252,10 +305,12 @@
 
   function focusIn(node) { if (node) node.focus({ preventScroll: true }); }
 
-  function showResult() { if (isLast()) showEnd(); else showWin(); }
+  function showResult() {
+    state.resultDue = false;
+    if (isLast()) showEnd(); else showWin();
+  }
 
   function showWin() {
-    clearTimeout(state.winTimer);
     var result = state.result || {};
     var c = Progress.chapterOf(PACK, state.index), ch = PACK.chapters[c];
     var st = Progress.stats(progress, PACK, c);
@@ -293,7 +348,6 @@
   }
 
   function showEnd() {
-    clearTimeout(state.winTimer);
     openOverlay('end', 'All light restored!', true);
     var total = 0, parTotal = 0, atPar = 0, solved = 0;
     LEVELS.forEach(function (lv) {
@@ -325,7 +379,7 @@
   }
 
   function showLevels() {
-    clearTimeout(state.winTimer);
+    state.resultDue = false;
     openOverlay('levels', 'Choose a level', false);
     var tabs = el('div', 'chapters');
     tabs.setAttribute('role', 'group');
@@ -457,7 +511,7 @@
       canvas.height = ph;
     }
     state.wires = buildWires();
-    draw(performance.now());
+    draw(now());
   }
 
   /* ---------- drawing primitives ---------- */
@@ -537,11 +591,12 @@
     c.lineTo(len, len * k);
   }
 
-  function drawMirror(c, s, o) {
+  // What the mirror sits on: drawn under the light.
+  function drawMirrorBase(c, s, o) {
     var h = s * 0.42;
     c.lineCap = 'round';
     if (o.locked) {
-      // Square riveted steel plate with a padlock.
+      // Square riveted steel plate; the padlock takes the place of one rivet.
       roundRect(c, -h, -h, 2 * h, 2 * h, s * 0.04);
       c.fillStyle = '#3b3f4a';
       c.fill();
@@ -550,6 +605,7 @@
       c.stroke();
       c.fillStyle = '#b9bdc8';
       [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (q) {
+        if (q[1] < 0 && q[0] === (o.orient === '/' ? -1 : 1)) return;
         c.beginPath();
         c.arc(q[0] * h * 0.78, q[1] * h * 0.78, s * 0.03, 0, Math.PI * 2);
         c.fill();
@@ -574,27 +630,48 @@
         c.fill();
       });
     }
+  }
+
+  // The mirror itself and the padlock: drawn over the light, which ends at its faces.
+  function drawMirrorBar(c, s, o) {
+    var len = BAR.halfLength * s, w = BAR.width * s;
+    var tone = o.locked ? BAR.locked : BAR.turnable;
     c.save();
-    c.rotate(o.angle || 0);
-    diagonal(c, o.orient, s * 0.27);
-    c.lineWidth = Math.max(4, s * 0.12);
-    c.strokeStyle = o.locked ? '#6f7686' : '#7fa9d8';
+    c.rotate((o.orient === '/' ? -1 : 1) * Math.PI / 4 + (o.angle || 0));
+    roundRect(c, -len, -w / 2, 2 * len, w, w * 0.22);
+    c.lineJoin = 'round';
+    c.lineWidth = 2 * Math.max(1.5, BAR.outline * s);
+    c.strokeStyle = BAR.dark;
     c.stroke();
-    c.lineWidth = Math.max(1.5, s * 0.045);
-    c.strokeStyle = o.locked ? '#d4d8e2' : '#f2fbff';
-    c.stroke();
+    // Two bright faces around a darker body.
+    var g = c.createLinearGradient(0, -w / 2, 0, w / 2);
+    g.addColorStop(0, tone.face);
+    g.addColorStop(0.2, tone.face);
+    g.addColorStop(0.42, tone.body);
+    g.addColorStop(0.58, tone.body);
+    g.addColorStop(0.8, tone.face);
+    g.addColorStop(1, tone.face);
+    c.fillStyle = g;
+    c.fill();
     c.restore();
     if (o.locked) {
-      var px = o.orient === '/' ? -h * 0.42 : h * 0.42;
-      var py = -h * 0.36;
-      var w = s * 0.17;
+      // In the corner of the plate, clear of the bar and of the light on it.
+      var w2 = s * 0.17;
+      var px = (o.orient === '/' ? -1 : 1) * s * 0.265;
+      var py = -s * 0.27;
+      c.beginPath();
+      c.arc(px, py - w2 * 0.1, w2 * 0.32, Math.PI, 0);
+      c.lineWidth = Math.max(3, s * 0.065);
+      c.strokeStyle = BAR.dark;
+      c.stroke();
       c.lineWidth = Math.max(1.5, s * 0.03);
       c.strokeStyle = '#ffd76a';
-      c.beginPath();
-      c.arc(px, py - w * 0.1, w * 0.32, Math.PI, 0);
+      c.stroke();
+      roundRect(c, px - w2 / 2, py - w2 * 0.1, w2, w2 * 0.72, 2);
+      c.lineWidth = Math.max(2, s * 0.035);
+      c.strokeStyle = BAR.dark;
       c.stroke();
       c.fillStyle = '#ffd76a';
-      roundRect(c, px - w / 2, py - w * 0.1, w, w * 0.72, 2);
       c.fill();
     }
   }
@@ -847,6 +924,13 @@
         c.rect(state.pad + p.x * s + 2, state.pad + p.y * s + 2, s - 4, s - 4);
       });
     });
+    // Nor over a mirror: the wire passes under it.
+    state.level.pieces.forEach(function (p) {
+      if (p.type !== 'mirror') return;
+      var q = center(p.x, p.y);
+      c.moveTo(q[0] + s * WIRE_CLEAR, q[1]);
+      c.arc(q[0], q[1], s * WIRE_CLEAR, 0, Math.PI * 2);
+    });
     c.clip('evenodd');
     links.forEach(function (l) {
       var q = l.curve;
@@ -895,54 +979,201 @@
     return best;
   }
 
+  /* ---------- light ---------- */
+
+  // Values that slide to a new setting. Each has its schedule, a list of slides
+  // {from, to, at, ms} in order, so that any time can be drawn.
+  function eased(key, t) {
+    var list = state.ease[key];
+    if (!list || !list.length) return 0;
+    var i = list.length - 1;
+    while (i && list[i].at > t) i--;
+    var e = list[i];
+    var k = reducedMotion ? 1 : Math.max(0, Math.min(1, (t - e.at) / e.ms));
+    return e.from + (e.to - e.from) * k * k * (3 - 2 * k);
+  }
+
+  function aim(key, value, t, ms, snap) {
+    var list = state.ease[key] = state.ease[key] || [];
+    if (list.length && list[list.length - 1].to === value) return;
+    list.push({ from: snap ? value : eased(key, t), to: value, at: t, ms: ms });
+  }
+
+  // Is some slide still going on, or still to come?
+  function sliding(t) {
+    return !reducedMotion && Object.keys(state.ease).some(function (key) {
+      return state.ease[key].some(function (e) { return e.from !== e.to && t < e.at + e.ms; });
+    });
+  }
+
+  var COLOR_ORDER = ['red', 'white', 'green', 'blue'];
+
+  function isMirror(i) { return i !== undefined && state.level.pieces[i].type === 'mirror'; }
+
   // Where colours share a stretch they are drawn side by side. Each colour gets
   // one (d, d) shift for the whole board, which moves horizontal and vertical
-  // runs sideways alike, so corners stay joined.
-  var COLOR_ORDER = ['red', 'white', 'green', 'blue'];
-  function beamShifts() {
-    var seen = {}, shared = {};
-    state.trace.segments.forEach(function (g) {
-      var half = Math.abs(g.x2 - g.x1) + Math.abs(g.y2 - g.y1) < 0.75;
-      (half ? [0.5] : [0.25, 0.75]).forEach(function (t) {
-        var key = (g.y1 === g.y2 ? 'h' : 'v') + (g.x1 + (g.x2 - g.x1) * t) + ',' + (g.y1 + (g.y2 - g.y1) * t);
-        if (seen[key] === undefined) seen[key] = g.color;
-        else if (seen[key] !== g.color) shared[seen[key]] = shared[g.color] = true;
+  // runs sideways alike, so corners stay joined. Colours that meet on one face
+  // of a mirror also end at different depths, so that each of them shows.
+  // The lanes open at the change of the board and close when the light that
+  // needed them has gone: the whole schedule is set here.
+  function aimShifts(T, snap) {
+    var share = state.light.sharing();
+    var times = [T];
+    function later(until) {
+      Object.keys(until).forEach(function (n) {
+        if (until[n] > T && until[n] < Infinity && times.indexOf(until[n]) < 0) times.push(until[n]);
       });
+    }
+    later(share.colors);
+    Object.keys(share.faces).forEach(function (key) { later(share.faces[key]); });
+
+    // What was still to come no longer holds.
+    Object.keys(state.ease).forEach(function (key) {
+      var list = state.ease[key], i = list.length - 1;
+      while (i && list[i].at > T) i--;
+      state.ease[key] = [list[i]];
     });
-    var names = COLOR_ORDER.filter(function (n) { return shared[n]; });
-    var gap = state.cell * (names.length > 2 ? 0.12 : 0.15);
-    var shifts = {};
-    names.forEach(function (n, i) { shifts[n] = (i - (names.length - 1) / 2) * gap; });
-    return shifts;
+    times.sort(function (a, b) { return a - b; }).forEach(function (t) {
+      aimAt(share, t, t === T ? LANE_OPEN_MS : SHIFT_MS, snap);
+    });
+  }
+
+  // The lanes as they are to be from time t on.
+  function aimAt(share, t, ms, snap) {
+    var names = COLOR_ORDER.filter(function (n) { return share.colors[n] > t; });
+    var gap = names.length > 2 ? 0.12 : 0.15;
+    var shift = {};
+    COLOR_ORDER.forEach(function (n) {
+      var k = names.indexOf(n);
+      shift[n] = k < 0 ? 0 : (k - (names.length - 1) / 2) * gap;
+      aim('d:' + n, shift[n], t, ms, snap);
+      aim('n:' + n, k < 0 ? 0 : 1, t, ms, snap); // drawn narrower, less spill on the neighbour
+    });
+
+    var depth = {};
+    Object.keys(share.faces).forEach(function (key) {
+      var part = key.split(','), n = state.orients[part[0]] === '/' ? 2 : 0, side = +part[1];
+      var until = share.faces[key];
+      // The colour whose path turns nearest the mirror stays nearest to it.
+      COLOR_ORDER.filter(function (c) { return until[c] > t; }).sort(function (a, b) {
+        return side * n * (shift[a] - shift[b]) || COLOR_ORDER.indexOf(a) - COLOR_ORDER.indexOf(b);
+      }).forEach(function (color, rank) { depth['r:' + key + ',' + color] = rank * BAR.stack; });
+    });
+    Object.keys(state.ease).forEach(function (key) {
+      if (key.charAt(0) === 'r' && depth[key] === undefined) aim(key, 0, t, ms, snap);
+    });
+    Object.keys(depth).forEach(function (key) { aim(key, depth[key], t, ms, snap); });
+  }
+
+  // How far from the middle of its mirror (along the edge's direction, in px)
+  // the light of an edge meets the face it is on. off: the colour's shift in px.
+  function faceAt(info, off, t) {
+    var n = state.orients[info.piece] === '/' ? [Math.SQRT1_2, Math.SQRT1_2] : [Math.SQRT1_2, -Math.SQRT1_2];
+    var d = DIRS[info.dir], side = state.light.faceSide(info);
+    var depth = BAR.width / 2 + BAR.outline + BAR.gap + eased('r:' + info.piece + ',' + side + ',' + info.color, t);
+    return (side * depth * state.cell - off * (n[0] + n[1])) / (d[0] * n[0] + d[1] * n[1]);
+  }
+
+  // The light to draw at time t: straight pieces (with the edge they are part
+  // of), the strips on mirror faces, the heads of moving fronts, and the
+  // afterglow of light that has gone (by stretch, so that it is not doubled).
+  function beamParts(t) {
+    var s = state.cell, light = state.light, edges = light.edges(), step = light.step;
+    var parts = { lines: [], strips: [], heads: [], glows: {} };
+    function glow(id, color, k, a, b) {
+      var had = parts.glows[id];
+      if (!had || had.k < k) parts.glows[id] = { color: color, k: k, a: a, b: b };
+    }
+    var shift = {};
+    COLOR_ORDER.forEach(function (n) { shift[n] = eased('d:' + n, t) * s; });
+
+    Object.keys(edges).forEach(function (key) {
+      var e = edges[key], info = e.info;
+      var spans = light.spans(e, t);
+      var d = DIRS[info.dir], off = shift[info.color] || 0;
+      var a = center(info.hx / 2, info.hy / 2);
+      var start = [a[0] + off, a[1] + off];
+      // On a mirror the light starts or ends at a face, not at the middle.
+      var face = isMirror(info.piece) ? (info.out ? 0 : 1) + faceAt(info, off, t) / (s / 2) : null;
+      function point(u) { return [start[0] + d[0] * u * s / 2, start[1] + d[1] * u * s / 2]; }
+
+      // The part of from..to that is clear of the mirror, or null.
+      function clear(from, to) {
+        if (face !== null) {
+          if (info.out) from = from <= 0 ? face : Math.max(from, face);
+          else to = to >= 1 ? face : Math.min(to, face);
+        }
+        return to > from ? [from, to] : null;
+      }
+
+      spans.forEach(function (span) {
+        var part = clear(span[0], span[1]);
+        if (part) parts.lines.push({ key: key, info: info, from: part[0], to: part[1], a: point(part[0]), b: point(part[1]), start: start });
+      });
+      light.afterglow(e, t).forEach(function (g) {
+        var part = clear(g.from, g.to);
+        if (!part) return;
+        var id = (2 * info.hx + d[0]) + ',' + (2 * info.hy + d[1]) + ',' + info.color + ',' + part[0];
+        glow(id, info.color, g.k, point(part[0]), point(part[1]));
+      });
+
+      if (step) {
+        e.iv.forEach(function (v) {
+          var u = (t - v[0]) / step;
+          if (u < 0 || u >= 1 || v[1] <= v[0]) return;
+          if (face !== null && (info.out ? u < face : u > face)) return;
+          var p = point(u);
+          parts.heads.push({ color: info.color, x: p[0], y: p[1] });
+        });
+      }
+
+      // The strip along the face, from where the light comes in to where it leaves.
+      if (face !== null && !info.out) {
+        var out = REFLECT[state.orients[info.piece]][info.dir];
+        var next = edges[(info.hx + d[0]) + ',' + (info.hy + d[1]) + ',' + out + ',' + info.color];
+        if (!next) return;
+        var strip = light.corner(e, next, t);
+        if (!strip.lit && !strip.glow) return;
+        var mid = center(info.x, info.y), far = faceAt(next.info, off, t), o = DIRS[out];
+        var end = [mid[0] + off + o[0] * far, mid[1] + off + o[1] * far];
+        if (strip.lit) parts.strips.push({ color: info.color, a: point(face), b: end });
+        else glow(info.piece + ',' + light.faceSide(info) + ',' + info.color, info.color, strip.glow, point(face), end);
+      }
+    });
+    return parts;
   }
 
   function drawBeams(c, time) {
     var s = state.cell;
-    var byColor = {};
-    state.trace.segments.forEach(function (seg) {
-      (byColor[seg.color] = byColor[seg.color] || []).push(seg);
-    });
-    var shifts = beamShifts();
+    var parts = beamParts(time);
     var breathe = 0.5 + 0.5 * Math.sin(time / 700);
     c.save();
     c.globalCompositeOperation = 'lighter';
+    drawAfterglow(c, time, parts.glows);
     c.lineCap = 'round';
     c.lineJoin = 'round';
-    Object.keys(byColor).forEach(function (name) {
-      var col = COLORS[name] || COLORS.white;
-      var d = shifts[name] || 0;
-      var narrow = shifts[name] !== undefined; // less spill onto the neighbour
+    COLOR_ORDER.forEach(function (name) {
+      var col = COLORS[name];
+      var narrow = eased('n:' + name, time);
+      function mix(a, b) { return a + (b - a) * narrow; }
       // One path per colour so overlapping ends do not add up into bright dots.
+      var any = false;
       c.beginPath();
-      byColor[name].forEach(function (g) {
-        var a = center(g.x1, g.y1), b = center(g.x2, g.y2);
-        c.moveTo(a[0] + d, a[1] + d);
-        c.lineTo(b[0] + d, b[1] + d);
+      [parts.lines, parts.strips].forEach(function (list) {
+        list.forEach(function (g) {
+          var color = g.info ? g.info.color : g.color;
+          if (color !== name) return;
+          any = true;
+          c.moveTo(g.a[0], g.a[1]);
+          c.lineTo(g.b[0], g.b[1]);
+        });
       });
-      (narrow
-        ? [[0.18 + 0.03 * breathe, 0.1, col.glow], [0.11, 0.25, col.glow], [0.065, 0.85, col.main], [0.018, name === 'white' ? 0.9 : 0.45, '#ffffff']]
-        : [[0.3 + 0.04 * breathe, 0.1, col.glow], [0.17, 0.22, col.glow], [0.085, 0.75, col.main], [0.028, 0.9, '#ffffff']]
-      ).forEach(function (pass) {
+      if (!any) return;
+      [[mix(0.3, 0.18) + mix(0.04, 0.03) * breathe, 0.1, col.glow],
+        [mix(0.17, 0.11), mix(0.22, 0.25), col.glow],
+        [mix(0.085, 0.065), mix(0.75, 0.85), col.main],
+        [mix(0.028, 0.018), mix(0.9, name === 'white' ? 0.9 : 0.45), '#ffffff']
+      ].forEach(function (pass) {
         c.lineWidth = Math.max(1, s * pass[0]);
         c.globalAlpha = pass[1];
         c.strokeStyle = pass[2];
@@ -951,22 +1182,87 @@
     });
     c.restore();
 
-    // The colour's shape travels along each beam: shows direction and colour.
+    drawSymbols(c, time, parts.lines);
+    drawHeads(c, parts.heads);
+  }
+
+  // One path per colour and step of fading, to keep the number of strokes down.
+  function drawAfterglow(c, time, glows) {
+    var s = state.cell, STEPS = 15, batches = {};
+    Object.keys(glows).forEach(function (id) {
+      var g = glows[id];
+      var key = g.color + ',' + Math.ceil(g.k * STEPS);
+      (batches[key] = batches[key] || []).push(g);
+    });
+    c.lineCap = 'butt';
+    Object.keys(batches).forEach(function (key) {
+      var part = key.split(','), col = COLORS[part[0]] || COLORS.white, k = part[1] / STEPS;
+      var narrow = eased('n:' + part[0], time);
+      c.beginPath();
+      batches[key].forEach(function (g) {
+        c.moveTo(g.a[0], g.a[1]);
+        c.lineTo(g.b[0], g.b[1]);
+      });
+      c.strokeStyle = col.glow;
+      c.globalAlpha = AFTERGLOW.glow.alpha * k;
+      c.lineWidth = s * (AFTERGLOW.glow.width - 0.06 * narrow);
+      c.stroke();
+      c.strokeStyle = col.main;
+      c.globalAlpha = AFTERGLOW.main.alpha * k;
+      c.lineWidth = s * (AFTERGLOW.main.width - 0.015 * narrow);
+      c.stroke();
+    });
+  }
+
+  // The colour's shape travels along each lit part: shows direction and colour.
+  // Symbols keep their places on the board, however much of a beam is lit.
+  function drawSymbols(c, time, lines) {
+    var s = state.cell, edges = state.light.edges();
     var phase = (time / 1100) % 1;
-    state.trace.segments.forEach(function (g) {
-      var a = center(g.x1, g.y1), b = center(g.x2, g.y2);
-      var off = shifts[g.color] || 0;
-      var len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      for (var d = phase * s; d < len; d += s) {
-        var t = d / len;
-        symbolPath(c, g.color, a[0] + off + (b[0] - a[0]) * t, a[1] + off + (b[1] - a[1]) * t, s * (shifts[g.color] === undefined ? 0.075 : 0.06));
-        c.fillStyle = '#fff';
+    var drawn = {};
+    lines.forEach(function (g) { drawn[g.key] = true; });
+    lines.forEach(function (g) {
+      var info = g.info, d = DIRS[info.dir];
+      // Light both ways on one stretch: only the older one carries symbols.
+      var back = state.light.reverse(info);
+      if (drawn[back]) {
+        var mine = edges[g.key].iv[edges[g.key].iv.length - 1][0], other = edges[back].iv[edges[back].iv.length - 1][0];
+        if (other < mine || (other === mine && (info.dir === 'W' || info.dir === 'N'))) return;
+      }
+      var base = (info.hx * d[0] + info.hy * d[1]) / 2; // cells along the direction
+      var narrow = eased('n:' + info.color, time);
+      for (var k = Math.ceil(base + g.from / 2 - phase); k + phase < base + g.to / 2; k++) {
+        var along = (k + phase - base) * s;
+        var white = info.color === 'white';
+        symbolPath(c, info.color, g.start[0] + d[0] * along, g.start[1] + d[1] * along,
+          s * (white ? WHITE_SYMBOL.size : 0.075 - 0.015 * narrow));
+        c.fillStyle = white ? WHITE_SYMBOL.fill : '#fff';
         c.fill();
-        c.lineWidth = 1;
-        c.strokeStyle = (COLORS[g.color] || COLORS.white).glow;
+        c.lineWidth = white ? Math.max(1, s * WHITE_SYMBOL.outline) : 1;
+        c.strokeStyle = white ? '#fff' : (COLORS[info.color] || COLORS.white).glow;
         c.stroke();
       }
     });
+  }
+
+  function drawHeads(c, heads) {
+    var s = state.cell, r = s * HEAD.glow;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    heads.forEach(function (h) {
+      var col = COLORS[h.color] || COLORS.white;
+      var g = c.createRadialGradient(h.x, h.y, 0, h.x, h.y, r);
+      g.addColorStop(0, col.main);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalAlpha = HEAD.alpha;
+      c.fillStyle = g;
+      c.fillRect(h.x - r, h.y - r, 2 * r, 2 * r);
+      c.beginPath();
+      c.arc(h.x, h.y, Math.max(1.5, s * HEAD.radius), 0, Math.PI * 2);
+      c.fillStyle = '#fff';
+      c.fill();
+    });
+    c.restore();
   }
 
   function drawCursor(c, time) {
@@ -988,7 +1284,7 @@
   }
 
   function drawWinEffect(c, time) {
-    var age = (time - state.wonAt) / 1000;
+    var age = (time - state.winAt) / 1000;
     if (age < 0 || age > 1.6) return;
     var s = state.cell;
     var fade = Math.max(0, 1 - age / 1.6);
@@ -1029,7 +1325,7 @@
     drawFloor(c, W, H);
 
     var links = state.wires;
-    var lit = state.trace.lit, open = state.trace.openGates;
+    var lit = state.light.lit(time), open = state.light.openGates(time);
     var focus = state.hover || state.cursor;
 
     function each(types, fn) {
@@ -1043,21 +1339,22 @@
       });
     }
 
-    // Under the beams: things light passes over or through.
-    each(['mirror'], function (p, i) {
+    function mirrorLook(p, i) {
       var start = state.spin[i], angle = 0;
       if (start !== undefined) {
-        var t = (time - start) / 160;
-        if (t >= 1) delete state.spin[i];
-        else angle = -(Math.PI / 2) * Math.pow(1 - Math.max(0, t), 2);
+        var k = Math.max(0, Math.min(1, (time - start) / SPIN_MS));
+        angle = -(Math.PI / 2) * Math.pow(1 - k, 2);
       }
-      drawMirror(c, s, {
+      return {
         orient: state.game.orients[i] || p.orient,
         locked: p.locked,
         angle: angle,
         hot: !!state.hover && state.hover.x === p.x && state.hover.y === p.y && !state.wonAt
-      });
-    });
+      };
+    }
+
+    // Under the beams: things light passes over or through.
+    each(['mirror'], function (p, i) { drawMirrorBase(c, s, mirrorLook(p, i)); });
     each(['splitter'], function (p) { drawSplitter(c, s, p); });
     each(['gate'], function (p, i) {
       drawGate(c, s, { open: open.indexOf(i) >= 0 });
@@ -1066,6 +1363,7 @@
     drawBeams(c, time);
 
     // Over the beams: solid things, and labels that must stay readable.
+    each(['mirror'], function (p, i) { drawMirrorBar(c, s, mirrorLook(p, i)); });
     each(['wall'], function () { drawWall(c, s); });
     each(['source'], function (p) { drawSource(c, s, p); });
     each(['filter'], function (p) { drawFilter(c, s, p); });
@@ -1113,6 +1411,7 @@
       return seen;
     }
 
+    function drawMirror(c, s, o) { drawMirrorBase(c, s, o); drawMirrorBar(c, s, o); }
     if (has(isTurnable).length) item(wording('Mirror: click to turn'), function (c, s) { drawMirror(c, s, { orient: '/' }); });
     if (has(function (p) { return p.type === 'mirror' && p.locked; }).length) {
       item('Locked mirror: cannot turn', function (c, s) { drawMirror(c, s, { orient: '/', locked: true }); });
@@ -1179,7 +1478,7 @@
     if (!q) return;
     state.cursor = q;
     doTurn(q.x, q.y);
-    draw(performance.now());
+    draw(now());
   });
 
   [['btn-undo', doUndo], ['btn-restart', doRestart], ['btn-levels', showLevels], ['btn-next', doNext]].forEach(function (pair) {
@@ -1260,7 +1559,7 @@
       e.preventDefault();
       if (state.screen === 'levels') closeLevels(); else showLevels();
     }
-    draw(performance.now());
+    draw(now());
   });
 
   function describeCursor() {
@@ -1292,7 +1591,28 @@
       var r = canvas.getBoundingClientRect(), m = center(x, y);
       return [r.left + m[0], r.top + m[1]];
     },
-    get game() { return state.game; }
+    get game() { return state.game; },
+    // Clock time at which the last crystal of a solved board lights up, else 0.
+    get winTime() { return state.wonAt ? state.winAt : 0; },
+    // Nothing on the board is on its way any more.
+    get settled() {
+      sync();
+      var t = now();
+      return t >= state.light.settledAt() &&
+        Object.keys(state.spin).every(function (i) { return t >= state.spin[i] + SPIN_MS; }) &&
+        !sliding(t);
+    },
+    // The clock of everything on screen, to take it picture by picture.
+    clock: {
+      now: now,
+      freeze: function () { if (frozen === null) frozen = now(); return frozen; },
+      set: function (ms) { frozen = ms; refresh(); },
+      resume: function () {
+        if (frozen === null) return;
+        clockShift = frozen - performance.now();
+        frozen = null;
+      }
+    }
   };
 
   var queued = false;
@@ -1310,9 +1630,16 @@
     if (mq.addEventListener) mq.addEventListener('change', function () { layout(); buildLegend(); watchDpr(); }, { once: true });
   })();
 
-  function frame(time) {
+  function refresh() {
     sync();
-    draw(time);
+    var t = now();
+    updateCrystals(t);
+    if (state.resultDue && t >= state.winAt + WIN_DELAY) showResult();
+    draw(t);
+  }
+
+  function frame() {
+    refresh();
     requestAnimationFrame(frame);
   }
 

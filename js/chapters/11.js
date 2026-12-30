@@ -23,7 +23,7 @@
       { type: 'mirror', x: 7, y: 4, orient: '/', locked: false },
       { type: 'mirror', x: 9, y: 4, orient: '\\', locked: false }
     ] },
-    { name: 'Processional', hint: 'Two doors on the way home. Open them on the way out.', idea: 'The candle beside the lamp has to wait: it is lit last, by the beam coming home through the second door.', width: 9, height: 7, par: 9, pieces: [
+    { name: 'Processional', hint: 'One candle is already lit. Let it go out: the way home leads past it.', idea: 'The candle beside the lamp is lit at the start, but the light that lights it leaves the board at once. Give it up, and the beam that comes home through the second door lights it again.', width: 9, height: 7, par: 9, pieces: [
       { type: 'source', x: 0, y: 4, dir: 'E', color: 'white' },
       { type: 'crystal', x: 2, y: 2, color: 'white', id: 'a' },
       { type: 'crystal', x: 7, y: 5, color: 'white', id: 'b' },
@@ -67,29 +67,27 @@
       { type: 'mirror', x: 3, y: 5, orient: '/', locked: false },
       { type: 'mirror', x: 7, y: 5, orient: '\\', locked: false }
     ] },
-    { name: 'Flying Buttress', hint: 'What goes up one side of a tower may come down the other.', idea: 'No light at the foot goes right; it has to climb the left side and come back down through the splitters to reach the right foot.', width: 9, height: 9, par: 8, pieces: [
-      { type: 'source', x: 4, y: 8, dir: 'N', color: 'white' },
-      { type: 'crystal', x: 0, y: 4, color: 'white', id: 'a' },
-      { type: 'crystal', x: 8, y: 4, color: 'white', id: 'b' },
-      { type: 'crystal', x: 0, y: 6, color: 'white', id: 'c' },
-      { type: 'crystal', x: 8, y: 6, color: 'white', id: 'd' },
-      { type: 'crystal', x: 0, y: 1, color: 'white', id: 'e' },
-      { type: 'crystal', x: 8, y: 1, color: 'white', id: 'f' },
-      { type: 'splitter', x: 4, y: 1, orient: '\\' },
-      { type: 'splitter', x: 4, y: 3, orient: '/' },
-      { type: 'splitter', x: 4, y: 7, orient: '\\' },
-      { type: 'mirror', x: 0, y: 0, orient: '\\', locked: false },
-      { type: 'mirror', x: 8, y: 0, orient: '/', locked: false },
+    { name: 'Flying Buttress', hint: 'What goes up one side of a tower may come down the other.',
+      idea: 'The splitters throw rising light only to the left, so the right tower gets its light from the left one: up its outer wall, down its inner one and across the nave.', width: 9, height: 7, par: 8, pieces: [
+      { type: 'source', x: 4, y: 6, dir: 'N', color: 'white' },
+      { type: 'crystal', x: 1, y: 2, color: 'white', id: 'a' },
+      { type: 'crystal', x: 7, y: 2, color: 'white', id: 'b' },
+      { type: 'crystal', x: 1, y: 0, color: 'white', id: 'c' },
+      { type: 'crystal', x: 7, y: 0, color: 'white', id: 'd' },
+      { type: 'splitter', x: 4, y: 3, orient: '\\' },
+      { type: 'splitter', x: 4, y: 5, orient: '\\' },
+      { type: 'mirror', x: 0, y: 1, orient: '\\', locked: false },
       { type: 'mirror', x: 1, y: 1, orient: '\\', locked: false },
-      { type: 'mirror', x: 7, y: 1, orient: '/', locked: false },
-      { type: 'mirror', x: 0, y: 3, orient: '\\', locked: false },
-      { type: 'mirror', x: 8, y: 3, orient: '/', locked: false },
-      { type: 'mirror', x: 0, y: 5, orient: '\\', locked: false },
+      { type: 'mirror', x: 7, y: 1, orient: '\\', locked: false },
+      { type: 'mirror', x: 8, y: 1, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 3, orient: '/', locked: false },
+      { type: 'mirror', x: 7, y: 3, orient: '\\', locked: false },
       { type: 'mirror', x: 1, y: 5, orient: '\\', locked: false },
-      { type: 'mirror', x: 7, y: 5, orient: '/', locked: false },
-      { type: 'mirror', x: 8, y: 5, orient: '/', locked: false },
-      { type: 'mirror', x: 0, y: 7, orient: '\\', locked: false },
-      { type: 'mirror', x: 8, y: 7, orient: '/', locked: false }
+      { type: 'mirror', x: 7, y: 5, orient: '\\', locked: false },
+      { type: 'mirror', x: 0, y: 6, orient: '/', locked: false },
+      { type: 'mirror', x: 1, y: 6, orient: '\\', locked: false },
+      { type: 'mirror', x: 7, y: 6, orient: '\\', locked: false },
+      { type: 'mirror', x: 8, y: 6, orient: '\\', locked: false }
     ] },
     { name: 'Last Light', hint: 'One lamp at the foot, one crystal at the top, and a long way round. Thank you for playing.', idea: 'Red opens the blue door, blue reaches the top and opens the red door, and only then can red go round the left aisle to the last crystal.', width: 9, height: 9, par: 11, pieces: [
       { type: 'source', x: 4, y: 8, dir: 'N', color: 'white' },

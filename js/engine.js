@@ -131,7 +131,8 @@
     };
   }
 
-  var api = { createGame: createGame, turn: turn, undo: undo, restart: restart, trace: trace };
+  var api = { createGame: createGame, turn: turn, undo: undo, restart: restart, trace: trace,
+    DIRS: DIRS, REFLECT: REFLECT }; // the last two for js/light.js
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.LumenEngine = api;
 })(typeof window !== 'undefined' ? window : this);
