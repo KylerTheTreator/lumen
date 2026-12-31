@@ -16,7 +16,7 @@ never reset, stash, checkout or rebase. Stay on the current branch.
 - Every file in `js/` except `ui.js` works in both browser and Node: a browser
   global, and `module.exports` in Node.
 - Script order: levels.js, chapters/*.js, pack.js, progress.js, engine.js, light.js,
-  ui.js. No libraries, no build.
+  dev.js, ui.js. No libraries, no build.
 
 ## Layout of files
 | File | Global | What |
@@ -151,3 +151,9 @@ Intros are easy. Par rises roughly from 1 to 10. No level starts won.
   {index: moves}}` for the ten levels of chapter 1. It is read only while the new key
   does not exist, and never written or deleted: it stays as a backup.
 - Rules: `js/progress.js`.
+- `index.html?trial`: the blind trial page (`js/trialmode.js`, order in `js/trialpack.js`,
+  levels in `js/trial.js`); its records are in localStorage `lumen.trial`, the normal game
+  loads none of it.
+- Developer tools (`js/dev.js`): "Developer" in the level list leads to the trial page and
+  has "Unlock all levels" (localStorage `lumen.dev`), which changes what may be opened and
+  nothing that is saved. The top of `js/dev.js` says how to remove it and the trial page.

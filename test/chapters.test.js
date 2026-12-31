@@ -28,7 +28,7 @@ test('pack.js joins the chapters in order; empty ones are left out', () => {
 test('index.html loads the chapters pack.js lists, in the right order', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   assert.deepStrictEqual([...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]),
-    ['js/levels.js', ...pack.files, 'js/pack.js', 'js/progress.js', 'js/engine.js', 'js/light.js', 'js/ui.js']);
+    ['js/levels.js', ...pack.files, 'js/pack.js', 'js/progress.js', 'js/engine.js', 'js/light.js', 'js/dev.js', 'js/ui.js']);
 });
 
 test('level names are unique (progress is stored by name)', () => {

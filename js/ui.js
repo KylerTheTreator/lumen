@@ -41,7 +41,15 @@
   var Light = window.LumenLight;
   var DIRS = Engine && Engine.DIRS, REFLECT = Engine && Engine.REFLECT;
   var Progress = window.LumenProgress;
-  var PACK = window.LumenPack;
+  // The blind trial page, ?trial (js/trialmode.js, loaded only then): null in the
+  // normal game. It brings its own levels and keeps its own records.
+  var TRIAL = window.LumenTrialMode && window.LumenTrialMode.create({
+    $: function (id) { return $(id); }, el: el, button: button, focusIn: focusIn, announce: announce,
+    openOverlay: openOverlay, loadLevel: loadLevel, showLevels: showLevels, closeLevels: closeLevels, next: doNext,
+    index: function () { return state.index; }, screen: function () { return state.screen; },
+    moves: function () { return state.game.moves; }
+  });
+  var PACK = TRIAL ? TRIAL.pack : window.LumenPack;
   var LEVELS = PACK && PACK.levels;
 
   var COLORS = {
@@ -115,11 +123,24 @@
 
   // The rules and the format are in js/progress.js.
   function loadProgress() {
+    if (TRIAL) return Progress.empty();
     try { return Progress.load(function (key) { return window.localStorage.getItem(key); }); }
     catch (e) { return Progress.empty(); } // storage unavailable
   }
 
+  // Developer tools (js/dev.js), among them the switch that unlocks every level.
+  // It changes what may be opened and nothing else: progress is kept by the rules.
+  var DEV = window.LumenDev && window.LumenDev.create(storage());
+
+  function storage() {
+    try { return window.localStorage; }
+    catch (e) { return null; }
+  }
+
+  function mayOpen(i) { return (!!DEV && DEV.unlockAll) || Progress.levelOpen(progress, PACK, i); }
+
   function saveProgress() {
+    if (TRIAL) return; // never over the progress of the normal game
     try { window.localStorage.setItem(Progress.KEY, Progress.serialize(progress)); }
     catch (e) { /* play on without saving */ }
   }
@@ -165,6 +186,7 @@
     sync();
     layout();
     announce('Level ' + Progress.label(PACK, i) + ', ' + state.level.name + '. ' + (state.level.hint || ''));
+    if (TRIAL) TRIAL.loaded(i);
   }
 
   function isTurnable(p) { return p.type === 'mirror' && !p.locked; }
@@ -218,7 +240,7 @@
 
   function isLast() { return state.index === LEVELS.length - 1; }
 
-  function canGoNext() { return !isLast() && Progress.levelOpen(progress, PACK, state.index + 1); }
+  function canGoNext() { return !isLast() && (!!TRIAL || mayOpen(state.index + 1)); }
 
   function updateNext() { $('btn-next').disabled = !canGoNext(); }
 
@@ -227,13 +249,19 @@
     var c = Progress.chapterOf(PACK, i), ch = PACK.chapters[c];
     var moves = state.game.moves;
     var more = c + 1 < PACK.chapters.length;
+    state.wonAt = t;
+    state.winAt = Math.max(t, state.light.winAt());
+    state.resultDue = true; // frame() shows it, WIN_DELAY after winAt
+    if (TRIAL) {
+      TRIAL.solved(moves);
+      updateNext();
+      announce('Solved in ' + plural(moves, 'move') + '.');
+      return;
+    }
     // Another tab may have saved something since this one started.
     progress = Progress.merge(progress, loadProgress());
     var before = Progress.stats(progress, PACK, c);
     var wasOpen = more && Progress.chapterOpen(progress, PACK, c + 1);
-    state.wonAt = t;
-    state.winAt = Math.max(t, state.light.winAt());
-    state.resultDue = true; // frame() shows it, WIN_DELAY after winAt
     Progress.record(progress, PACK, i, moves);
     saveProgress();
     var after = Progress.stats(progress, PACK, c);
@@ -248,17 +276,22 @@
 
   function doTurn(x, y) {
     if (state.wonAt || state.screen) return;
-    if (Engine.turn(state.game, x, y)) sync();
+    if (!Engine.turn(state.game, x, y)) return;
+    if (TRIAL) TRIAL.count('turns'); // before sync(), which may find the board solved
+    sync();
   }
 
   function doUndo() {
     if (state.screen === 'levels') return;
-    if (Engine.undo(state.game)) sync();
+    if (!Engine.undo(state.game)) return;
+    if (TRIAL) TRIAL.count('undos');
+    sync();
   }
 
   function doRestart() {
     if (state.screen === 'levels') return;
     closeOverlay();
+    if (TRIAL && (state.game.moves || state.game.history.length)) TRIAL.count('restarts');
     Engine.restart(state.game);
     state.wonAt = 0;
     state.resultDue = false;
@@ -310,13 +343,15 @@
     state.screen = null;
     overlay.hidden = true;
     $('app').inert = false;
+    if (TRIAL) TRIAL.closed();
   }
 
   function focusIn(node) { if (node) node.focus({ preventScroll: true }); }
 
   function showResult() {
     state.resultDue = false;
-    if (isLast()) showEnd(); else showWin();
+    if (TRIAL) TRIAL.showWin();
+    else if (isLast()) showEnd(); else showWin();
   }
 
   function showWin() {
@@ -389,6 +424,7 @@
 
   function showLevels() {
     state.resultDue = false;
+    if (TRIAL) { TRIAL.showList(); return; }
     openOverlay('levels', 'Choose a level', false);
     var tabs = el('div', 'chapters');
     tabs.setAttribute('role', 'group');
@@ -424,9 +460,14 @@
     });
     var back = button('Back to board (Esc)', closeLevels, true);
     $('dialog-buttons').append(back, reset);
+    if (DEV) $('dialog-buttons').append(button('Developer', showDeveloper));
     var here = document.querySelector('.levels .current');
     if (here && !here.disabled) here.focus(); // scrolls to it on a small screen
     else focusIn(back);
+  }
+
+  function showDeveloper() {
+    DEV.show({ $: $, el: el, button: button, focusIn: focusIn, openOverlay: openOverlay, showLevels: showLevels, changed: updateNext });
   }
 
   // Shows one chapter's levels in the open level list.
@@ -455,16 +496,19 @@
     var grid = el('div', 'levels');
     LEVELS.slice(ch.start, ch.start + ch.count).forEach(function (lv, k) {
       var i = ch.start + k;
-      var locked = !Progress.levelOpen(progress, PACK, i);
+      var locked = !mayOpen(i);
+      var forced = !locked && !Progress.levelOpen(progress, PACK, i); // DEV: open by the switch only
       var best = Progress.best(progress, lv);
       var b = button('', function () { loadLevel(i); });
       b.disabled = locked;
       b.append(el('span', 'num', Progress.label(PACK, i)), el('span', 'name', lv.name),
         el('span', 'state', locked ? '🔒 locked'
+          : forced ? '🔒 par ' + lv.par // DEV
           : best === undefined ? 'par ' + lv.par
           : (best <= lv.par ? '★ ' : '✓ ') + 'best ' + best + ' / par ' + lv.par));
       if (best !== undefined) b.classList.add('done');
       if (i === state.index) b.classList.add('current');
+      if (forced) b.title = 'Locked in your progress, open by the developer switch'; // DEV
       grid.appendChild(b);
     });
     panel.appendChild(grid);
@@ -1372,6 +1416,7 @@
 
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target && e.target.tagName === 'TEXTAREA' && e.key !== 'Escape') return;
     var key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     var activate = key === 'Enter' || key === ' ';
     var onButton = e.target && e.target.tagName === 'BUTTON';
@@ -1394,7 +1439,7 @@
       if (onButton) return; // the browser clicks the focused button
       e.preventDefault();
       doTurn(state.cursor.x, state.cursor.y);
-    } else if ((key === 'PageUp' || key === 'PageDown') && state.screen === 'levels') {
+    } else if ((key === 'PageUp' || key === 'PageDown') && state.screen === 'levels' && $('dialog').querySelector('.chapter')) {
       e.preventDefault();
       stepChapter(key === 'PageDown' ? 1 : -1);
     } else if (key === 'u') doUndo();
@@ -1402,7 +1447,8 @@
     else if (key === 'n') { if (state.screen !== 'levels') doNext(); }
     else if (key === 'Escape') {
       e.preventDefault();
-      if (state.screen === 'levels') closeLevels(); else showLevels();
+      // DEV: from the developer screen, back to the level list.
+      if (state.screen === 'levels' && !$('dialog').classList.contains('dev')) closeLevels(); else showLevels();
     }
     draw(now());
   });
@@ -1487,7 +1533,8 @@
     requestAnimationFrame(frame);
   }
 
-  loadLevel(Progress.startLevel(progress, PACK));
+  loadLevel(TRIAL ? 0 : Progress.startLevel(progress, PACK));
   focusIn(canvas);
+  if (TRIAL) TRIAL.begin(); // the list of trial levels is the first screen
   requestAnimationFrame(frame);
 })();

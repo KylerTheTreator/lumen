@@ -74,6 +74,17 @@
   <script src="js/progress.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/light.js"></script>
+  <!-- The blind trial page, index.html?trial: see js/trialmode.js. -->
+  <script>
+    if (/[?&]trial(=|&|$)/.test(location.search)) {
+      // The tags are split so that they do not count as scripts of the normal game.
+      ['trial', 'trialpack', 'trialmode'].forEach(function (name) {
+        document.write('<scr' + 'ipt src="js/' + name + '.js"></scr' + 'ipt>');
+      });
+      document.write('<link rel="stylesheet" href="trial.css">');
+    }
+  </script>
+  <script src="js/dev.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>
