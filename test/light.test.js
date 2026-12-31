@@ -7,7 +7,12 @@ const pack = require('../js/pack.js');
 const solve = require('../tools/check.js').solve;
 
 const CELL = 40, DELAY = 80, STEP = CELL / 2;
-const make = (level, opts) => Light.create(level, Object.assign({ cellMs: CELL, mirrorDelay: DELAY }, opts));
+// How the game has it drawn, see the top of js/ui.js.
+const LOOK = {
+  gap: 0.11, face: 0.17, stack: 0.055,
+  symbols: { period: 1100, fadeMs: 120, near: 0.25, solid: { crystal: 0.27, filter: 0.27, source: 0.45 }, stagger: 1 }
+};
+const make = (level, opts) => Light.create(level, Object.assign({ cellMs: CELL, mirrorDelay: DELAY }, LOOK, opts));
 
 // Half cells lit at time t, as "x1,y1;x2,y2;colour" in half-cell coordinates.
 function shownHalves(light, t) {
@@ -196,7 +201,7 @@ test('a turn: the tail leaves at once, the new front after the mirror delay', ()
   assert.deepStrictEqual(light.lit(1000 + DELAY + 3 * CELL), ['a']);
   assert.strictEqual(light.winAt(), 1000 + DELAY + 3 * CELL);
   // The beam up to the mirror has not moved.
-  assert.deepStrictEqual(light.edges()['0,6,E,white'].iv, [[0, Infinity]]);
+  assert.deepStrictEqual(light.edges()['0,6,E,white'].iv, [[0, Infinity, 0]]);
 });
 
 test('turned back before the new front leaves: the crystal never lights', () => {
@@ -270,7 +275,7 @@ test('a chain of gates: each waits for its crystal, and closes when the crystal 
   assert.strictEqual(gone('b'), 2 * CELL + 2.5 * CELL);
   assert.strictEqual(gone('c'), 2 * CELL + 5 * CELL);
   // Up to the first gate the red beam has not moved.
-  assert.deepStrictEqual(light.edges()['0,8,E,red'].iv, [[0, Infinity]]);
+  assert.deepStrictEqual(light.edges()['0,8,E,red'].iv, [[0, Infinity, 0]]);
   assertSettled(light, game, light.settledAt(), 'closed');
 });
 
@@ -299,75 +304,161 @@ test('a gate cannot hold itself open', () => {
   assert.deepStrictEqual(light.lit(light.settledAt()), []);
 });
 
-// Every stretch lit in two or more colours at time t, with those colours.
-function mixed(light, t) {
-  const stretches = {};
-  const edges = light.edges();
-  for (const key in edges) {
-    const e = edges[key], i = e.info;
-    if (!light.spans(e, t).length) continue;
-    const d = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] }[i.dir];
-    const at = (2 * i.hx + d[0]) + ',' + (2 * i.hy + d[1]);
-    (stretches[at] = stretches[at] || new Set()).add(i.color);
+const DIR = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+const turnable = (level) => level.pieces.filter((p) => p.type === 'mirror' && !p.locked);
+
+// Where the light lies, by half stretch and colour: how far across and from
+// where to where along it. Stretches on the mirror at `not` are left out.
+function places(light, t, not) {
+  const out = {};
+  for (const line of light.beams(t).lines) {
+    const i = line.info, d = DIR[i.dir];
+    if (not && i.x === not.x && i.y === not.y) continue;
+    const across = d[0] ? 1 : 0; // the coordinate that does not change along it
+    assert.strictEqual(line.a[across], line.b[across], 'a slanting beam');
+    const key = (2 * i.hx + d[0]) + ',' + (2 * i.hy + d[1]) + ',' + i.color;
+    const p = out[key] = out[key] || { across: line.a[across], from: Infinity, to: -Infinity };
+    assert.ok(Math.abs(p.across - line.a[across]) < 1e-9, key + ': two places at once');
+    p.from = Math.min(p.from, line.a[1 - across], line.b[1 - across]);
+    p.to = Math.max(p.to, line.a[1 - across], line.b[1 - across]);
   }
-  return Object.entries(stretches).filter(([, colors]) => colors.size > 1);
+  return out;
 }
 
-function assertLanes(light, T, what) {
-  const until = light.sharing().colors;
-  for (let t = T; t <= light.settledAt(); t += 15) {
-    for (const [at, colors] of mixed(light, t)) {
-      for (const c of colors) assert.ok(until[c] > t, what + ': ' + c + ' has no lane on ' + at + ' at +' + (t - T));
+// From the click until it has settled, a stretch lit before and after is drawn
+// in the same place, never past the ends it has before and after.
+function turnKeepsStill(light, game, mirror, t, what) {
+  const before = places(light, t - 1, mirror);
+  Engine.turn(game, mirror.x, mirror.y);
+  light.change(game, t);
+  const settled = light.settledAt();
+  const after = places(light, settled, mirror);
+  const kept = Object.keys(before).filter((k) => after[k]);
+  for (const k of kept) {
+    for (const end of ['across', 'from', 'to']) {
+      assert.ok(Math.abs(before[k][end] - after[k][end]) < 1e-9, what + ': ' + k + ' is elsewhere afterwards (' + end + ')');
+    }
+  }
+  for (let s = t; s <= settled; s += 12) {
+    const now = places(light, s, mirror);
+    for (const k of kept) {
+      if (!now[k]) continue;
+      assert.ok(Math.abs(now[k].across - before[k].across) < 1e-9, what + ': ' + k + ' moved aside at +' + (s - t));
+      assert.ok(now[k].from >= before[k].from - 1e-9 && now[k].to <= before[k].to + 1e-9, what + ': ' + k + ' moved along at +' + (s - t));
     }
   }
 }
 
-test('two colours that are on a stretch together are always given two lanes', () => {
-  // Every turn of every answer, and random quick turns.
+test('no beam ever slides: what stays lit through a turn is drawn where it was', () => {
+  // Every turn of every answer, and random turns from random settings.
   const rnd = random(5);
   pack.levels.forEach((level) => {
     const game = Engine.createGame(level);
     const light = make(level, { afterglow: 300 });
-    let t = 0;
+    let t = 1000;
     light.change(game, t);
     solve(level).solution.forEach((c, n) => {
-      t = Math.max(t, light.settledAt());
-      Engine.turn(game, c.x, c.y);
-      light.change(game, t);
-      assertLanes(light, t, level.name + ' answer turn ' + (n + 1));
+      t = light.settledAt() + 1000;
+      turnKeepsStill(light, game, c, t, level.name + ' answer turn ' + (n + 1));
     });
-    const mirrors = level.pieces.filter((p) => p.type === 'mirror' && !p.locked);
+    const mirrors = turnable(level);
     for (let n = 0; n < 8; n++) {
-      t += Math.floor(rnd() * 250);
-      const m = mirrors[Math.floor(rnd() * mirrors.length)];
-      Engine.turn(game, m.x, m.y);
-      light.change(game, t);
-      assertLanes(light, t, level.name + ' quick turn ' + n);
+      t = light.settledAt() + 1000;
+      turnKeepsStill(light, game, mirrors[Math.floor(rnd() * mirrors.length)], t, level.name + ' random turn ' + n);
     }
   });
 });
 
-// Red from the left and blue from above meet a mirror on one face and share both
-// stretches; turning it takes them apart.
-const lanes = {
-  width: 7, height: 7, pieces: [
-    { type: 'source', x: 0, y: 3, dir: 'E', color: 'red' },
-    { type: 'source', x: 3, y: 0, dir: 'S', color: 'blue' },
-    { type: 'mirror', x: 3, y: 3, orient: '/' }
-  ]
-};
+test('lanes: two colours that can be on one stretch have two, whatever the mirrors do', () => {
+  const rnd = random(9);
+  pack.levels.forEach((level) => {
+    const plan = Light.lanes(level, LOOK.gap);
+    const game = Engine.createGame(level);
+    const mirrors = turnable(level);
+    for (let n = 0; n < 200; n++) {
+      const m = mirrors[Math.floor(rnd() * mirrors.length)];
+      Engine.turn(game, m.x, m.y);
+      const stretches = {};
+      for (const h of tracedHalves(Engine.trace(game))) {
+        const at = h.slice(0, h.lastIndexOf(';')), color = h.slice(at.length + 1);
+        (stretches[at] = stretches[at] || []).push(color);
+      }
+      for (const colors of Object.values(stretches)) {
+        const where = colors.map((c) => plan.shift[c] || 0);
+        assert.strictEqual(new Set(where).size, colors.length, level.name + ': ' + colors + ' in one lane');
+      }
+    }
+  });
+});
 
-test('the lanes close only when the old light and its afterglow have gone', () => {
-  const game = Engine.createGame(lanes);
-  const light = make(lanes, { afterglow: 300 });
+test('lanes: a colour that can meet no other stays in the middle', () => {
+  const apart = {
+    width: 5, height: 5, pieces: [
+      { type: 'source', x: 0, y: 0, dir: 'E', color: 'red' },
+      { type: 'source', x: 0, y: 4, dir: 'E', color: 'blue' }
+    ]
+  };
+  assert.deepStrictEqual(Light.lanes(apart, LOOK.gap).shift, {});
+  // A mirror that could bring the two together gives both a lane, set or not.
+  const joined = { width: 5, height: 5, pieces: apart.pieces.concat(
+    { type: 'mirror', x: 2, y: 0, orient: '/' }, { type: 'mirror', x: 2, y: 4, orient: '\\' }) };
+  assert.deepStrictEqual(Light.lanes(joined, LOOK.gap).shift, { red: -0.055, blue: 0.055 });
+});
+
+/* ---------- the travelling symbols ---------- */
+
+// No symbol appears, goes or changes much from one picture to the next.
+function symbolsEase(light, from, to, what, last) {
+  const STEP_MS = 4, most = STEP_MS / LOOK.symbols.fadeMs + STEP_MS / LOOK.symbols.period / LOOK.symbols.near + 0.02;
+  for (let t = from; t <= to; t += STEP_MS) {
+    const now = {};
+    for (const m of light.symbols(t)) now[m.id] = Math.max(now[m.id] || 0, m.alpha);
+    if (last.seen) {
+      for (const id of new Set(Object.keys(now).concat(Object.keys(last.seen)))) {
+        const a = last.seen[id] || 0, b = now[id] || 0;
+        assert.ok(Math.abs(a - b) <= most, what + ': symbol ' + id + ' jumps from ' + a.toFixed(2) + ' to ' + b.toFixed(2) + ' at ' + t);
+      }
+    }
+    last.seen = now;
+  }
+}
+
+test('symbols fade: none pops up or vanishes, going along or through a turn', () => {
+  pack.levels.forEach((level) => {
+    const game = Engine.createGame(level);
+    const light = make(level, { afterglow: 300 });
+    const last = {};
+    light.change(game, 0);
+    symbolsEase(light, 0, light.settledAt() + 1200, level.name + ' lighting up', last);
+    let t = light.settledAt() + 1200;
+    solve(level).solution.slice(0, 4).forEach((c, n) => {
+      t = Math.ceil(Math.max(t, light.settledAt()) / 4) * 4 + 4;
+      // Nothing jumps at the click either, but for what is on the turned mirror's own cell.
+      const there = (m) => Math.abs(m.x - c.x - 0.5) < 0.75 && Math.abs(m.y - c.y - 0.5) < 0.75;
+      const before = light.symbols(t - 4).filter((m) => !there(m));
+      Engine.turn(game, c.x, c.y);
+      light.change(game, t);
+      const now = {};
+      for (const m of light.symbols(t)) now[m.id] = Math.max(now[m.id] || 0, m.alpha);
+      for (const m of before) assert.ok(Math.abs((now[m.id] || 0) - m.alpha) <= 0.07, level.name + ' turn ' + (n + 1) + ': ' + m.id + ' jumps at the click');
+      symbolsEase(light, t, light.settledAt(), level.name + ' turn ' + (n + 1), {});
+    });
+  });
+});
+
+test('symbols are gone where a beam goes under something', () => {
+  const game = Engine.createGame(bend);
+  game.orients[1] = '/';
+  const light = make(bend);
   light.change(game, 0);
-  assert.deepStrictEqual(Object.keys(light.sharing().colors).sort(), ['blue', 'red']);
-  Engine.turn(game, 3, 3);
-  light.change(game, 1000);
-  const until = light.sharing().colors;
-  // Blue drains off the stretch to the left, red off the one above: three cells.
-  for (const c of ['red', 'blue']) {
-    assert.ok(until[c] >= 1000 + 3 * CELL + 300 - STEP && until[c] <= 1000 + 4 * CELL + 300, c + ' until +' + (until[c] - 1000));
+  for (let t = 2000; t < 3100; t += 10) {
+    for (const m of light.symbols(t)) {
+      const mirror = Math.hypot(m.x - 3.5, m.y - 3.5), crystal = Math.hypot(m.x - 3.5, m.y - 0.5);
+      // The beam meets the face 0.17 * sqrt 2 from the middle of the mirror.
+      if (mirror < 0.3) assert.ok(m.alpha < 0.25, 'seen at the mirror');
+      if (crystal < 0.3) assert.ok(m.alpha < 0.15, 'seen under the crystal');
+      if (mirror > 0.5 && crystal > 0.53 && Math.hypot(m.x - 0.5, m.y - 3.5) > 0.71) assert.strictEqual(m.alpha, 1);
+    }
   }
 });
 

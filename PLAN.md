@@ -26,7 +26,7 @@ never reset, stash, checkout or rebase. Stay on the current branch.
 | `js/pack.js` | `LumenPack` | joins them: `{levels, chapters: [{number, name, blurb, start, count}]}`; empty chapters are left out |
 | `js/progress.js` | `LumenProgress` | saved progress, unlock rules, level numbers (no DOM) |
 | `js/engine.js` | `LumenEngine` | beam rules and moves |
-| `js/light.js` | `LumenLight` | when light arrives and when it is gone, while it travels (no DOM) |
+| `js/light.js` | `LumenLight` | when light arrives and when it is gone, and where beams and their symbols are drawn (no DOM) |
 | `js/ui.js` | `lumen` (test hooks) | everything on screen |
 | `tools/check.js` | | fast solver and quality checks |
 | `tools/solve.js` | | table of answers; exports the exhaustive solver |
@@ -133,8 +133,8 @@ Intros are easy. Par rises roughly from 1 to 10. No level starts won.
 - `window.lumen.loadLevel(i)` (index in `LumenPack.levels`, ignores locks), `window.lumen.game`
   (current game object), for testing only.
 - The game moves at once; the light on screen follows (`js/light.js`).
-  `lumen.settled` is true when nothing on the board is moving any more (light, its afterglow, mirrors,
-  beams sliding side by side). `lumen.winTime` is the clock time at which the last
+  `lumen.settled` is true when nothing on the board is moving any more (light, its afterglow, mirrors;
+  the symbols on the beams flow for ever). `lumen.winTime` is the clock time at which the last
   crystal of a solved board lights up (0 while unsolved); the win dialog comes
   `WIN_DELAY` later.
 - One clock drives everything on screen. `lumen.clock.freeze()` stops it and returns
